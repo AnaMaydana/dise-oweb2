@@ -1,0 +1,232 @@
+:root {
+  --text: #5b4d42;
+  --text-h: #241811;
+  --bg: #faf5ee;
+  --surface: #ffffff;
+  --surface-alt: #f5ede2;
+  --border: #e5d8c8;
+  --accent: #8c431f;
+  --accent-strong: #6e3214;
+  --accent-contrast: #ffffff;
+  --accent-bg: rgba(140, 67, 31, 0.1);
+  --accent-border: rgba(140, 67, 31, 0.42);
+  --leaf: #1f6f4a;
+  --leaf-bg: rgba(31, 111, 74, 0.11);
+  --danger: #b91c1c;
+  --danger-bg: rgba(185, 28, 28, 0.1);
+  --success: #166534;
+  --success-bg: rgba(22, 101, 52, 0.11);
+  --warning: #a16207;
+  --warning-bg: rgba(161, 98, 7, 0.13);
+  --shadow: 0 18px 40px -32px rgba(45, 24, 10, 0.45);
+
+  font: 16px/1.55 system-ui, 'Segoe UI', Roboto, sans-serif;
+  letter-spacing: 0.1px;
+  color-scheme: light dark;
+  color: var(--text);
+  background: var(--bg);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #c2b3a3;
+    --text-h: #faf4ec;
+    --bg: #17120e;
+    --surface: #221b15;
+    --surface-alt: #2b221b;
+    --border: #3c3026;
+    --accent: #e08e5a;
+    --accent-strong: #c9733e;
+    --accent-contrast: #1b110a;
+    --accent-bg: rgba(224, 142, 90, 0.16);
+    --accent-border: rgba(224, 142, 90, 0.5);
+    --leaf: #4ade80;
+    --leaf-bg: rgba(74, 222, 128, 0.14);
+    --danger: #f87171;
+    --danger-bg: rgba(248, 113, 113, 0.13);
+    --success: #4ade80;
+    --success-bg: rgba(74, 222, 128, 0.13);
+    --warning: #fbbf24;
+    --warning-bg: rgba(251, 191, 36, 0.13);
+    --shadow: 0 18px 40px -28px rgba(0, 0, 0, 0.88);
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+}
+
+#app {
+  min-height: 100vh;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  color: var(--text-h);
+  font-weight: 650;
+  line-height: 1.2;
+}
+
+h1 {
+  font-size: clamp(1.6rem, 2.6vw, 2.1rem);
+  letter-spacing: -0.02em;
+}
+
+h2 {
+  font-size: 1.1rem;
+  letter-spacing: -0.01em;
+}
+
+p {
+  margin: 0;
+}
+
+input,
+select,
+button,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 0.55rem 1rem;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    opacity 0.15s ease;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--accent-strong);
+}
+
+.btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.btn:focus-visible {
+  outline: 3px solid var(--accent-border);
+  outline-offset: 2px;
+}
+
+.btn--ghost {
+  background: transparent;
+  color: var(--text-h);
+  border-color: var(--border);
+}
+
+.btn--ghost:hover:not(:disabled) {
+  background: var(--surface-alt);
+}
+
+.btn--danger {
+  background: transparent;
+  color: var(--danger);
+  border-color: transparent;
+}
+
+.btn--danger:hover:not(:disabled) {
+  background: var(--danger-bg);
+}
+
+.btn--sm {
+  padding: 0.3rem 0.55rem;
+  border-radius: 8px;
+  font-size: 0.8rem;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.field > label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-h);
+}
+
+.field input,
+.field select,
+.field textarea {
+  width: 100%;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--text-h);
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.field input::placeholder,
+.field textarea::placeholder {
+  color: var(--text);
+  opacity: 0.65;
+}
+
+.field input:focus,
+.field select:focus,
+.field textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-bg);
+}
+
+.field--invalid input,
+.field--invalid select,
+.field--invalid textarea {
+  border-color: var(--danger);
+}
+
+.field--invalid input:focus,
+.field--invalid select:focus,
+.field--invalid textarea:focus {
+  box-shadow: 0 0 0 3px var(--danger-bg);
+}
+
+.error {
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: var(--danger);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
