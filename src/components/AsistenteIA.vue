@@ -10,9 +10,9 @@ const props = defineProps({
 })
 
 const preguntasRapidas = [
-  '¿Qué productos necesitan reposición inmediata?',
-  '¿Cuál es el valor total del inventario a precios de venta?',
-  '¿Qué productos recomiendas promocionar por tener exceso de stock?',
+  '¿Qué productos necesitan reposición urgente?',
+  '¿Cuál es el valor total del inventario en Bs.?',
+  '¿Qué productos tienen más stock para hacer combo cruceño?',
 ]
 
 const mensajes = ref([])
@@ -40,7 +40,8 @@ async function enviar(texto) {
   if (!mensaje || cargando.value) return
 
   const historial = mensajes.value
-    .filter((item) => item.contenido)
+    .filter((item) => item.contenido && !item.transmitiendo)
+    .slice(-6)
     .map((item) => ({
       role: item.rol === 'usuario' ? 'user' : 'assistant',
       content: item.contenido,
@@ -52,7 +53,22 @@ async function enviar(texto) {
     contenido: mensaje,
   }
 
-  mensajes.value = [...mensajes.value, mensajeUsuario]
+  const mensajeAsistenteId = createId()
+  const inicio = performance.now()
+
+  mensajes.value = [
+    ...mensajes.value,
+    mensajeUsuario,
+    {
+      id: mensajeAsistenteId,
+      rol: 'asistente',
+      contenido: '',
+      modelo: MODELO_IA,
+      transmitiendo: true,
+      duracionSeg: null,
+    },
+  ]
+
   entrada.value = ''
   error.value = ''
   cargando.value = true
@@ -63,21 +79,36 @@ async function enviar(texto) {
       mensaje,
       historial,
       productos: props.productos,
+      onToken: (_delta, acumulado, modeloActual) => {
+        const idx = mensajes.value.findIndex((m) => m.id === mensajeAsistenteId)
+        if (idx !== -1) {
+          mensajes.value[idx] = {
+            ...mensajes.value[idx],
+            contenido: acumulado,
+            modelo: modeloActual || MODELO_IA,
+          }
+          desplazarAlFinal()
+        }
+      },
     })
 
-    mensajes.value = [
-      ...mensajes.value,
-      {
-        id: createId(),
-        rol: 'asistente',
+    const duracion = ((performance.now() - inicio) / 1000).toFixed(1)
+    const idx = mensajes.value.findIndex((m) => m.id === mensajeAsistenteId)
+    if (idx !== -1) {
+      mensajes.value[idx] = {
+        ...mensajes.value[idx],
         contenido: data.respuesta,
         modelo: data.modelo || MODELO_IA,
-      },
-    ]
+        transmitiendo: false,
+        duracionSeg: duracion,
+      }
+    }
     desplazarAlFinal()
   } catch (err) {
     error.value = err?.message || 'No se pudo obtener respuesta del asistente.'
-    mensajes.value = mensajes.value.filter((item) => item.id !== mensajeUsuario.id)
+    mensajes.value = mensajes.value.filter(
+      (item) => item.id !== mensajeUsuario.id && item.id !== mensajeAsistenteId,
+    )
     entrada.value = mensaje
   } finally {
     cargando.value = false
@@ -100,10 +131,10 @@ watch(cargando, () => {
   <section class="card asistente-card" aria-labelledby="asistente-title">
     <div class="asistente-header">
       <div class="asistente-heading">
-        <h2 id="asistente-title">Asistente IA de inventario</h2>
+        <h2 id="asistente-title">Asistente IA de Aroma Camba (Streaming)</h2>
         <p class="card-hint">
-          Consulta el inventario real de Aroma Camba (productos, precios en Bs., stock mínimo y
-          objetivo) mediante Ollama local.
+          Respuestas en tiempo real palabra por palabra sobre precios en Bs., stock, combos y
+          reposición usando Ollama local optimizado.
         </p>
         <p class="model-pill">
           Modelo IA: <strong>{{ MODELO_IA }}</strong>
@@ -128,7 +159,7 @@ watch(cargando, () => {
       :aria-busy="cargando"
     >
       <p v-if="mensajes.length === 0 && !cargando" class="chat-empty">
-        Haz una pregunta sobre tu inventario o usa una de las preguntas rápidas.
+        Haz una consulta sobre tu inventario de café y horneados o elige una pregunta rápida.
       </p>
 
       <div
@@ -137,16 +168,20 @@ watch(cargando, () => {
         class="chat-message"
         :class="item.rol === 'usuario' ? 'chat-message--user' : 'chat-message--assistant'"
       >
-        <span class="chat-role">{{ item.rol === 'usuario' ? 'Tú' : 'Asistente' }}</span>
-        <p class="chat-text">{{ item.contenido }}</p>
-        <span v-if="item.rol === 'asistente'" class="chat-model">
-          {{ item.modelo || MODELO_IA }}
-        </span>
-      </div>
+        <span class="chat-role">{{ item.rol === 'usuario' ? 'Tú' : 'Asistente Aroma Camba' }}</span>
 
-      <div v-if="cargando" class="chat-message chat-message--assistant chat-loading" role="status">
-        <span class="spinner" aria-hidden="true"></span>
-        <span>Consultando a {{ MODELO_IA }}…</span>
+        <p v-if="item.contenido" class="chat-text">
+          {{ item.contenido }}<span v-if="item.transmitiendo" class="cursor" aria-hidden="true">▍</span>
+        </p>
+        <div v-else-if="item.transmitiendo" class="chat-loading" role="status">
+          <span class="spinner" aria-hidden="true"></span>
+          <span>Generando respuesta con {{ MODELO_IA }}…</span>
+        </div>
+
+        <div v-if="item.rol === 'asistente' && !item.transmitiendo" class="chat-meta">
+          <span class="chat-model">{{ item.modelo || MODELO_IA }}</span>
+          <span v-if="item.duracionSeg" class="chat-time">{{ item.duracionSeg }} s</span>
+        </div>
       </div>
     </div>
 
@@ -172,12 +207,12 @@ watch(cargando, () => {
         v-model="entrada"
         type="text"
         autocomplete="off"
-        maxlength="1000"
-        placeholder="Pregunta sobre tu inventario…"
+        maxlength="600"
+        placeholder="Ej. ¿Cuántos cuñapés quedan y cuántos debo hornear?"
         :disabled="cargando"
       />
       <button type="submit" class="btn" :disabled="cargando || !entrada.trim()">
-        {{ cargando ? 'Enviando…' : 'Enviar' }}
+        {{ cargando ? 'Respondiendo…' : 'Enviar' }}
       </button>
     </form>
   </section>
@@ -185,7 +220,7 @@ watch(cargando, () => {
 
 <style scoped>
 .asistente-card {
-  gap: 1.05rem;
+  gap: 1rem;
 }
 
 .asistente-header {
@@ -198,15 +233,14 @@ watch(cargando, () => {
 
 .asistente-heading {
   display: flex;
-  flex: 1 1 320px;
+  flex: 1 1 300px;
   flex-direction: column;
-  gap: 0.4rem;
+  gap: 0.35rem;
   min-width: 0;
 }
 
 .card-hint {
-  max-width: 680px;
-  font-size: 0.85rem;
+  font-size: 0.84rem;
   line-height: 1.5;
 }
 
@@ -215,12 +249,12 @@ watch(cargando, () => {
   align-items: center;
   align-self: flex-start;
   gap: 0.4rem;
-  padding: 0.3rem 0.7rem;
+  padding: 0.25rem 0.65rem;
   border: 1px solid var(--accent-border);
   border-radius: 999px;
   background: var(--accent-bg);
   color: var(--accent);
-  font-size: 0.78rem;
+  font-size: 0.76rem;
 }
 
 .model-pill::before {
@@ -228,52 +262,36 @@ watch(cargando, () => {
   width: 0.42rem;
   height: 0.42rem;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--leaf);
 }
 
 .model-pill strong {
   color: var(--text-h);
   font-weight: 700;
-  overflow-wrap: anywhere;
 }
 
 .chat-body {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
-  max-height: 400px;
-  min-height: 160px;
+  max-height: 430px;
+  min-height: 220px;
   overflow-y: auto;
   padding: 0.9rem;
   border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--surface-alt);
-  scrollbar-width: thin;
-  scrollbar-color: var(--border) transparent;
-}
-
-.chat-body::-webkit-scrollbar {
-  width: 8px;
-}
-
-.chat-body::-webkit-scrollbar-thumb {
-  border: 2px solid transparent;
-  border-radius: 999px;
-  background: var(--border);
-  background-clip: padding-box;
 }
 
 .chat-empty {
   width: 100%;
-  max-width: 520px;
+  max-width: 480px;
   margin: auto;
-  padding: 1.1rem 1rem;
+  padding: 1.1rem;
   border: 1px dashed var(--border);
   border-radius: 12px;
   background: var(--surface);
-  color: var(--text);
-  font-size: 0.86rem;
-  line-height: 1.5;
+  font-size: 0.85rem;
   text-align: center;
 }
 
@@ -281,12 +299,11 @@ watch(cargando, () => {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
-  max-width: 86%;
+  max-width: 88%;
   padding: 0.65rem 0.85rem;
   border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--surface);
-  box-shadow: 0 8px 18px -16px rgba(45, 24, 10, 0.45);
 }
 
 .chat-message--user {
@@ -304,17 +321,13 @@ watch(cargando, () => {
 .chat-role {
   font-size: 0.66rem;
   font-weight: 700;
-  letter-spacing: 0.07em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--text);
+  color: var(--leaf);
 }
 
 .chat-message--user .chat-role {
   color: var(--accent);
-}
-
-.chat-message--assistant .chat-role {
-  color: var(--leaf);
 }
 
 .chat-text {
@@ -325,30 +338,51 @@ watch(cargando, () => {
   white-space: pre-wrap;
 }
 
+.cursor {
+  display: inline-block;
+  margin-left: 2px;
+  color: var(--accent);
+  animation: blink 0.9s steps(1) infinite;
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+.chat-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-top: 0.15rem;
+}
+
 .chat-model {
-  align-self: flex-start;
   padding: 0.05rem 0.42rem;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--surface-alt);
-  color: var(--text);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.66rem;
-  overflow-wrap: anywhere;
+}
+
+.chat-time {
+  font-size: 0.68rem;
+  color: var(--text);
 }
 
 .chat-loading {
-  flex-direction: row;
+  display: inline-flex;
   align-items: center;
-  gap: 0.55rem;
+  gap: 0.5rem;
+  font-size: 0.84rem;
   color: var(--text);
-  font-size: 0.85rem;
 }
 
 .spinner {
-  flex: 0 0 auto;
-  width: 0.95rem;
-  height: 0.95rem;
+  width: 0.9rem;
+  height: 0.9rem;
   border: 2px solid var(--border);
   border-top-color: var(--accent);
   border-radius: 50%;
@@ -364,12 +398,11 @@ watch(cargando, () => {
 .chat-error {
   padding: 0.65rem 0.85rem;
   border: 1px solid var(--danger);
-  border-radius: 11px;
+  border-radius: 10px;
   background: var(--danger-bg);
   color: var(--danger);
   font-size: 0.84rem;
   font-weight: 600;
-  line-height: 1.45;
 }
 
 .quick-questions {
@@ -379,17 +412,10 @@ watch(cargando, () => {
 }
 
 .quick-question {
-  justify-content: flex-start;
   border-style: dashed;
   background: var(--surface-alt);
-  line-height: 1.35;
   text-align: left;
   white-space: normal;
-}
-
-.quick-question:hover:not(:disabled) {
-  border-color: var(--accent-border);
-  background: var(--accent-bg);
 }
 
 .chat-form {
@@ -405,9 +431,6 @@ watch(cargando, () => {
   border-radius: 10px;
   background: var(--surface);
   color: var(--text-h);
-  transition:
-    border-color 0.15s ease,
-    box-shadow 0.15s ease;
 }
 
 .chat-form input:focus {
@@ -416,66 +439,12 @@ watch(cargando, () => {
   box-shadow: 0 0 0 3px var(--accent-bg);
 }
 
-.chat-form input::placeholder {
-  color: var(--text);
-  opacity: 0.65;
-}
-
-.chat-form input:disabled {
-  opacity: 0.7;
-  cursor: not-allowed;
-}
-
-.chat-form .btn {
-  flex: 0 0 auto;
-  min-width: 86px;
-}
-
-@media (max-width: 640px) {
-  .asistente-header > .btn {
-    align-self: flex-start;
-  }
-
-  .chat-message {
-    max-width: 94%;
-  }
-
-  .quick-questions {
-    flex-direction: column;
-  }
-
-  .quick-question {
-    width: 100%;
-  }
-}
-
-@media (max-width: 520px) {
-  .chat-body {
-    max-height: 320px;
-    min-height: 140px;
-    padding: 0.7rem;
-  }
-
-  .chat-message {
-    max-width: 100%;
-  }
-
+@media (max-width: 560px) {
   .chat-form {
     flex-direction: column;
   }
-
   .chat-form .btn {
     width: 100%;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .spinner {
-    animation: none;
-  }
-
-  .chat-form input {
-    transition: none;
   }
 }
 </style>
