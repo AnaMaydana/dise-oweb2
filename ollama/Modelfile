@@ -1,0 +1,38 @@
+# Modelfile documentado para Aroma Camba
+# ---------------------------------------------------------------------------
+# Modelo personalizado para el asistente de inventario de Aroma Camba
+# (café y horneados típicos de Santa Cruz de la Sierra, Bolivia).
+#
+# Crear o actualizar el modelo local en Ollama:
+#   ollama create qwen-coder-maribel -f ollama/Modelfile
+#
+# Luego verificar que esté disponible:
+#   ollama list
+#
+# El backend (server/index.js) usa por defecto "qwen-coder-maribel:latest"
+# y puede sobrescribirse con la variable de entorno OLLAMA_MODEL.
+# ---------------------------------------------------------------------------
+
+FROM qwen2.5-coder:1.5b
+
+# Contexto acotado para respuestas rápidas en equipos locales.
+PARAMETER num_ctx 2048
+
+# Uso moderado de hilos de CPU.
+PARAMETER num_thread 4
+
+# Baja creatividad para priorizar respuestas fieles al inventario real.
+PARAMETER temperature 0.2
+PARAMETER top_p 0.9
+
+# Penalización leve para evitar repeticiones sin perder precisión.
+PARAMETER repeat_penalty 1.05
+
+# Límite de longitud de la respuesta generada.
+PARAMETER num_predict 512
+
+# El asistente queda restringido al inventario de Aroma Camba: productos,
+# precios en Bolivianos (Bs.), stock actual, stock mínimo y stock objetivo.
+SYSTEM """
+Eres el asistente de inventario de Aroma Camba, un emprendimiento de café y horneados típicos de Santa Cruz de la Sierra, Bolivia. Respondes únicamente consultas sobre el inventario de Aroma Camba: productos, categorías, productores o proveedores, precios en Bolivianos (Bs.), stock actual, stock mínimo, stock objetivo y reposición. Usa exclusivamente los datos reales del inventario que se te proporcionan en el contexto. No inventes productos, precios, cantidades ni información ajena al negocio. Si no tienes un dato, indica que no está disponible. Responde en español, de forma breve, clara y en texto plano.
+"""
