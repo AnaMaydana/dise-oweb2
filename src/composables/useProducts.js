@@ -351,33 +351,6 @@ function registrarSalida(id, cantidad = 1) {
   return ajustarStock(id, -unidades, 'salida')
 }
 
-function registrarVentaPedido(items) {
-  const procesados = []
-  let totalBs = 0
-  let totalUnidades = 0
-
-  for (const item of items) {
-    const qty = Math.max(1, Math.trunc(Number(item.cantidad) || 0))
-    const current = products.value.find((p) => p.id === item.id)
-    if (!current || current.stock <= 0) continue
-
-    const vendidas = Math.min(current.stock, qty)
-    const res = ajustarStock(current.id, -vendidas, 'salida')
-    if (res) {
-      totalUnidades += res.cantidad
-      totalBs += res.cantidad * current.precio
-      procesados.push({
-        id: current.id,
-        nombre: current.nombre,
-        cantidad: res.cantidad,
-        subtotal: res.cantidad * current.precio,
-      })
-    }
-  }
-
-  return { procesados, totalUnidades, totalBs: Number(totalBs.toFixed(2)) }
-}
-
 function reponerProducto(id) {
   const current = products.value.find((product) => product.id === id)
   if (!current) return null
@@ -506,7 +479,6 @@ export {
   products,
   registrarEntrada,
   registrarSalida,
-  registrarVentaPedido,
   removeProduct,
   reponerProducto,
   reponerTodo,

@@ -74,7 +74,7 @@ function stockLabel(product) {
                 type="button"
                 class="btn btn--ghost btn--sm"
                 :disabled="product.stock <= 0"
-                title="Registrar salida (-1 venta)"
+                title="Registrar salida (-1 unidad)"
                 @click="emit('salida', product)"
               >
                 −1
@@ -82,7 +82,7 @@ function stockLabel(product) {
               <button
                 type="button"
                 class="btn btn--ghost btn--sm"
-                title="Registrar entrada (+1 producción)"
+                title="Registrar entrada (+1 unidad)"
                 @click="emit('entrada', product)"
               >
                 +1

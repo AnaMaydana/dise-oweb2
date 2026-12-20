@@ -1,17 +1,17 @@
 # Aroma Camba — Café y Horneados Cruceños
 
-Aplicación web dinámica con **Vue 3 + Vite + Express + Nginx** e **Inteligencia Artificial local con Ollama (`qwen-coder-maribel:latest`)** para potenciar la presencia digital, ventas de mostrador y gestión automatizada de inventario de un emprendimiento local de café y horneados típicos de **Santa Cruz de la Sierra, Bolivia**.
+Aplicación web dinámica con **Vue 3 + Vite + Express + Nginx** e **Inteligencia Artificial local con Ollama (`qwen-coder-maribel:latest`)** para la gestión automatizada de inventario de un emprendimiento local de café y horneados típicos de **Santa Cruz de la Sierra, Bolivia**.
 
 ---
 
 ## Características principales
 
-- **Vitrina digital con fotografías propias:** tarjetas visuales con fotos de productos típicos cruceños (cuñapé, sonso de yuca, empanada de arroz, café Samaipata, café Yungueño, mocochinchi, somó y torta de achachairú), barra de nivel de stock y filtros por categoría.
-- **Comanda rápida / Punto de Venta (POS):** arma pedidos de mostrador con cálculo automático en Bolivianos (`Bs.`), confirma la venta y descuenta el stock registrando los movimientos en el historial.
-- **Gestión CRUD con carga de fotos y exportación CSV:** formulario con galería de fotos sugeridas y carga de imagen propia desde el dispositivo, edición, eliminación y exportación del inventario a CSV.
-- **Automatización de inventario y reposición con IA:**
-  - Controles rápidos de venta (`−1`) y producción (`+1`) con registro automático de fecha/hora en `localStorage`.
-  - Plan de reposición automatizada (`POST /api/recomendaciones-compra`) con cálculo de inversión estimada en Bs., explicaciones redactadas por **`qwen-coder-maribel:latest`** (con caché de 5 minutos y respaldo local) y botones de **Aplicar reposición** / **Reponer todo automáticamente**.
+- **Panel visual de inventario con fotografías propias:** tarjetas con fotos de productos típicos cruceños (cuñapé, sonso de yuca, empanada de arroz, café Samaipata, café Yungueño, mocochinchi, somó y torta de achachairú), valorización por ítem, barra de nivel de stock y controles rápidos (`−1 Salida`, `+1 Entrada`, `Reponer`).
+- **Control de Almacén por categoría:** resumen lateral con barras de distribución de existencias por categoría, porcentaje de salud del stock, alertas críticas y exportación directa a CSV.
+- **Altas, Bajas y Tabla (CRUD):** formulario con galería de fotos sugeridas y subida de imagen propia, edición, eliminación y exportación del inventario a CSV.
+- **Kardex de movimientos y reposición automatizada con IA:**
+  - Registro cronológico de entradas, salidas y reposiciones con fecha/hora en `localStorage`.
+  - Plan de reposición automatizada (`POST /api/recomendaciones-compra`) con valorización estimada en Bs., explicaciones redactadas por **`qwen-coder-maribel:latest`** (con caché de 5 minutos y respaldo local) y botones de **Aplicar reposición** / **Reponer todo automáticamente**.
 - **Asistente IA local con streaming en tiempo real:** chat conectado a `POST /api/chat-asistente` vía Server-Sent Events (SSE) para mostrar las respuestas palabra por palabra, con manejo de estados (carga, error, limpieza) y preguntas rápidas.
 - **Indicador de estado de Ollama (`GET /api/health`):** muestra en vivo si el servidor local y el modelo modificado **`qwen-coder-maribel:latest`** están activos.
 

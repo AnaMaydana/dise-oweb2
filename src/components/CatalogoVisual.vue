@@ -8,11 +8,11 @@ defineProps({
   },
   emptyMessage: {
     type: String,
-    default: 'No hay productos que mostrar.',
+    default: 'No hay productos en el inventario.',
   },
 })
 
-const emit = defineEmits(['agregar-pedido', 'entrada', 'salida', 'editar', 'reponer'])
+const emit = defineEmits(['entrada', 'salida', 'editar', 'reponer'])
 
 function stockClass(product) {
   if (product.stock <= 0) return 'pill--out'
@@ -23,7 +23,7 @@ function stockClass(product) {
 function stockLabel(product) {
   if (product.stock <= 0) return 'Agotado'
   if (product.stock <= product.stockMinimo) return 'Bajo mínimo'
-  return 'Disponible'
+  return 'Óptimo'
 }
 
 function stockPercent(product) {
@@ -53,17 +53,26 @@ function stockPercent(product) {
             <h3>{{ product.nombre }}</h3>
             <p class="producer">{{ product.marca || 'Producción propia' }}</p>
           </div>
-          <span class="price">{{ formatPrice(product.precio) }}</span>
+          <div class="price-box">
+            <span class="price">{{ formatPrice(product.precio) }}</span>
+            <span class="valor-total">Val. {{ formatPrice(product.precio * product.stock) }}</span>
+          </div>
         </div>
 
         <p v-if="product.descripcion" class="desc">{{ product.descripcion }}</p>
 
         <div class="stock-meter">
           <div class="stock-meta">
-            <span>Stock: <strong>{{ product.stock }}</strong> u.</span>
+            <span>Existencia: <strong>{{ product.stock }}</strong> u.</span>
             <span>Mín. {{ product.stockMinimo }} · Obj. {{ product.stockObjetivo }}</span>
           </div>
-          <div class="progress-track" role="progressbar" :aria-valuenow="stockPercent(product)" aria-valuemin="0" aria-valuemax="100">
+          <div
+            class="progress-track"
+            role="progressbar"
+            :aria-valuenow="stockPercent(product)"
+            aria-valuemin="0"
+            aria-valuemax="100"
+          >
             <div
               class="progress-fill"
               :class="stockClass(product)"
@@ -73,33 +82,27 @@ function stockPercent(product) {
         </div>
 
         <div class="card-actions">
-          <button
-            type="button"
-            class="btn btn--sm btn--order"
-            :disabled="product.stock <= 0"
-            @click="emit('agregar-pedido', product)"
-          >
-            {{ product.stock > 0 ? '+ Al pedido' : 'Sin stock' }}
-          </button>
-
           <div class="quick-step">
             <button
               type="button"
               class="btn btn--ghost btn--sm"
               :disabled="product.stock <= 0"
-              title="Registrar 1 venta rápida"
+              title="Registrar salida de 1 unidad"
               @click="emit('salida', product)"
             >
-              −1
+              −1 Salida
             </button>
             <button
               type="button"
               class="btn btn--ghost btn--sm"
-              title="Sumar 1 unidad producida"
+              title="Registrar entrada de 1 unidad"
               @click="emit('entrada', product)"
             >
-              +1
+              +1 Entrada
             </button>
+          </div>
+
+          <div class="quick-step">
             <button
               v-if="product.stock <= product.stockMinimo"
               type="button"
@@ -107,15 +110,15 @@ function stockPercent(product) {
               title="Reponer automáticamente al stock objetivo"
               @click="emit('reponer', product)"
             >
-              Reponer
+              Reponer (+{{ Math.max(0, product.stockObjetivo - product.stock) }})
             </button>
             <button
               type="button"
               class="btn btn--ghost btn--sm"
-              title="Editar producto"
+              title="Editar ficha de inventario"
               @click="emit('editar', product)"
             >
-              Editar
+              Editar ficha
             </button>
           </div>
         </div>
@@ -229,27 +232,39 @@ function stockPercent(product) {
 }
 
 .card-top h3 {
-  font-size: 0.98rem;
+  font-size: 0.96rem;
   line-height: 1.25;
 }
 
 .producer {
-  font-size: 0.76rem;
+  font-size: 0.75rem;
   color: var(--text);
   margin-top: 0.15rem;
 }
 
-.price {
+.price-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
   flex-shrink: 0;
-  font-size: 0.98rem;
+}
+
+.price {
+  font-size: 0.95rem;
   font-weight: 800;
   color: var(--accent);
   font-variant-numeric: tabular-nums;
 }
 
+.valor-total {
+  font-size: 0.7rem;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
 .desc {
-  font-size: 0.81rem;
-  line-height: 1.42;
+  font-size: 0.8rem;
+  line-height: 1.4;
   color: var(--text);
 }
 
@@ -300,22 +315,17 @@ function stockPercent(product) {
 .card-actions {
   display: flex;
   flex-direction: column;
-  gap: 0.45rem;
-  padding-top: 0.3rem;
-}
-
-.btn--order {
-  width: 100%;
+  gap: 0.4rem;
+  padding-top: 0.25rem;
 }
 
 .quick-step {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.3rem;
+  gap: 0.35rem;
 }
 
 .quick-step .btn {
-  flex: 1 1 auto;
+  flex: 1 1 0;
 }
 
 .btn--leaf {

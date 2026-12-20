@@ -1,11 +1,11 @@
 <script setup>
 import { computed, onBeforeUnmount, ref } from 'vue'
 import AsistenteIA from './components/AsistenteIA.vue'
-import CarritoPedido from './components/CarritoPedido.vue'
 import CatalogoVisual from './components/CatalogoVisual.vue'
 import OllamaStatusBadge from './components/OllamaStatusBadge.vue'
 import ProductForm from './components/ProductForm.vue'
 import ProductList from './components/ProductList.vue'
+import ResumenInventario from './components/ResumenInventario.vue'
 import {
   addProduct,
   exportarCSV,
@@ -13,7 +13,6 @@ import {
   products,
   registrarEntrada,
   registrarSalida,
-  registrarVentaPedido,
   removeProduct,
   reponerProducto,
   reponerTodo,
@@ -24,13 +23,12 @@ import { MODELO_IA } from './services/asistente'
 import { solicitarRecomendaciones } from './services/recomendaciones'
 import { formatDateTime, formatPrice } from './utils/format'
 
-const activeTab = ref('vitrina')
+const activeTab = ref('panel')
 const search = ref('')
 const categoriaFiltro = ref('')
 const filtroMovimiento = ref('todos')
 const editingProduct = ref(null)
 const notification = ref(null)
-const pedido = ref([])
 
 const sugerencias = ref([])
 const sugerenciasAviso = ref('')
@@ -73,11 +71,11 @@ const productosCriticos = computed(() =>
   products.value.filter((product) => product.stock <= product.stockMinimo),
 )
 
-const ventasRegistradasBs = computed(() =>
-  movimientos.value
-    .filter((m) => m.tipo === 'salida')
-    .reduce((acc, m) => acc + (Number(m.monto) || 0), 0),
-)
+const saludInventarioPct = computed(() => {
+  if (products.value.length === 0) return 100
+  const sanos = products.value.length - productosCriticos.value.length
+  return Math.round((sanos / products.value.length) * 100)
+})
 
 const costoTotalReposicion = computed(() =>
   sugerencias.value.reduce((acc, item) => acc + (Number(item.costoEstimado) || 0), 0),
@@ -93,32 +91,15 @@ const movimientosFiltrados = computed(() => {
   return base.slice(0, 25)
 })
 
-const pedidoConStock = computed(() =>
-  pedido.value
-    .map((item) => {
-      const prod = products.value.find((p) => p.id === item.id)
-      if (!prod || prod.stock <= 0) return null
-      return {
-        id: prod.id,
-        nombre: prod.nombre,
-        precio: prod.precio,
-        imagen: prod.imagen,
-        stockDisponible: prod.stock,
-        cantidad: Math.min(item.cantidad, prod.stock),
-      }
-    })
-    .filter(Boolean),
-)
-
 const emptyMessage = computed(() =>
   products.value.length === 0
-    ? 'Aún no hay productos registrados. Agrega el primero en la pestaña Gestión.'
-    : 'Ningún producto coincide con la búsqueda o el filtro.',
+    ? 'Aún no hay ítems registrados. Agrega el primero en la pestaña Altas y Tabla.'
+    : 'Ningún ítem coincide con la búsqueda o el filtro.',
 )
 
 const etiquetasMovimiento = {
   entrada: 'Entrada',
-  salida: 'Venta / Salida',
+  salida: 'Salida',
   reposicion: 'Reposición',
 }
 
@@ -137,13 +118,13 @@ function notify(message, type = 'success') {
 function handleSubmit(data) {
   if (editingProduct.value) {
     updateProduct(editingProduct.value.id, data)
-    notify(`«${data.nombre}» se actualizó correctamente.`)
+    notify(`«${data.nombre}» se actualizó correctamente en el inventario.`)
     editingProduct.value = null
     return
   }
 
   addProduct(data)
-  notify(`«${data.nombre}» se agregó al catálogo de Aroma Camba.`)
+  notify(`«${data.nombre}» se registró en el inventario de Aroma Camba.`)
 }
 
 function handleEdit(product) {
@@ -157,12 +138,11 @@ function handleCancel() {
 
 function handleRemove(product) {
   const confirmed = window.confirm(
-    `¿Eliminar «${product.nombre}» del catálogo? Esta acción no se puede deshacer.`,
+    `¿Eliminar «${product.nombre}» del inventario? Esta acción no se puede deshacer.`,
   )
   if (!confirmed) return
 
   removeProduct(product.id)
-  pedido.value = pedido.value.filter((item) => item.id !== product.id)
   if (editingProduct.value && editingProduct.value.id === product.id) {
     editingProduct.value = null
   }
@@ -174,65 +154,14 @@ function clearFilters() {
   categoriaFiltro.value = ''
 }
 
-function handleAgregarPedido(product) {
-  if (product.stock <= 0) return
-  const existente = pedido.value.find((item) => item.id === product.id)
-  if (existente) {
-    if (existente.cantidad >= product.stock) {
-      notify(`Ya agregaste todo el stock disponible de «${product.nombre}».`, 'info')
-      return
-    }
-    existente.cantidad += 1
-  } else {
-    pedido.value = [...pedido.value, { id: product.id, cantidad: 1 }]
-  }
-}
-
-function handleIncrementarPedido(id) {
-  const prod = products.value.find((p) => p.id === id)
-  const item = pedido.value.find((i) => i.id === id)
-  if (prod && item && item.cantidad < prod.stock) {
-    item.cantidad += 1
-  }
-}
-
-function handleDecrementarPedido(id) {
-  const item = pedido.value.find((i) => i.id === id)
-  if (!item) return
-  if (item.cantidad <= 1) {
-    pedido.value = pedido.value.filter((i) => i.id !== id)
-  } else {
-    item.cantidad -= 1
-  }
-}
-
-function handleQuitarPedido(id) {
-  pedido.value = pedido.value.filter((i) => i.id !== id)
-}
-
-function handleVaciarPedido() {
-  pedido.value = []
-}
-
-function handleConfirmarVenta() {
-  if (pedidoConStock.value.length === 0) return
-  const resultado = registrarVentaPedido(pedidoConStock.value)
-  pedido.value = []
-  if (resultado.totalUnidades > 0) {
-    notify(
-      `Venta confirmada: ${resultado.totalUnidades} u. por ${formatPrice(resultado.totalBs)}. Stock actualizado automáticamente.`,
-    )
-  }
-}
-
 function handleSalida(product) {
   const result = registrarSalida(product.id)
   if (!result) {
-    notify(`«${product.nombre}» no tiene stock disponible.`, 'danger')
+    notify(`«${product.nombre}» no tiene existencias disponibles.`, 'danger')
     return
   }
   notify(
-    `Venta rápida: «${product.nombre}» −1 (stock ${result.stockAnterior} → ${result.stockNuevo}).`,
+    `Salida registrada: «${product.nombre}» −1 u. (stock ${result.stockAnterior} → ${result.stockNuevo}).`,
   )
 }
 
@@ -240,14 +169,14 @@ function handleEntrada(product) {
   const result = registrarEntrada(product.id)
   if (!result) return
   notify(
-    `Producción/entrada: «${product.nombre}» +1 (stock ${result.stockAnterior} → ${result.stockNuevo}).`,
+    `Entrada registrada: «${product.nombre}» +1 u. (stock ${result.stockAnterior} → ${result.stockNuevo}).`,
   )
 }
 
 function handleAplicarReposicion(item) {
   const result = reponerProducto(item.id)
   if (!result) {
-    notify(`«${item.nombre}» ya está en su stock objetivo.`, 'info')
+    notify(`«${item.nombre}» ya alcanzó su stock objetivo.`, 'info')
     return
   }
   sugerencias.value = sugerencias.value.filter((sugerencia) => sugerencia.id !== item.id)
@@ -259,28 +188,27 @@ function handleAplicarReposicion(item) {
 function handleReponerTodo() {
   const result = reponerTodo()
   if (result.cantidadProductos === 0) {
-    notify('No hay productos pendientes de reposición.', 'info')
+    notify('No hay ítems pendientes de reposición.', 'info')
     return
   }
   const repuestosIds = new Set(result.repuestos.map((item) => item.id))
   sugerencias.value = sugerencias.value.filter((item) => !repuestosIds.has(item.id))
   notify(
-    `Reposición automática aplicada a ${result.cantidadProductos} producto(s) (+${result.totalUnidades} u.).`,
+    `Reposición automática aplicada a ${result.cantidadProductos} ítem(s) (+${result.totalUnidades} u.).`,
   )
 }
 
 function handleExportarCSV() {
   exportarCSV()
-  notify('Catálogo exportado en formato CSV.')
+  notify('Inventario exportado en formato CSV.')
 }
 
 function handleRestablecer() {
-  if (!window.confirm('¿Restaurar los 8 productos cruceños iniciales y limpiar el historial?')) return
+  if (!window.confirm('¿Restaurar los 8 ítems iniciales y limpiar el Kardex de movimientos?')) return
   restablecerCatalogo()
-  pedido.value = []
   sugerencias.value = []
   sugerenciasSolicitadas.value = false
-  notify('Catálogo inicial de Aroma Camba restaurado.')
+  notify('Inventario inicial de Aroma Camba restaurado.')
 }
 
 async function handleSuggest() {
@@ -312,16 +240,16 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="app-shell">
-    <!-- Hero editorial de marca -->
+    <!-- Cabecera editorial del Sistema de Inventario -->
     <header class="hero-banner">
       <div class="hero-overlay">
         <div class="hero-top">
           <div class="hero-brand">
-            <span class="hero-eyebrow">Santa Cruz de la Sierra · Café &amp; Horneados Típicos</span>
-            <h1>Aroma Camba</h1>
+            <span class="hero-eyebrow">Santa Cruz de la Sierra · Sistema de Inventario</span>
+            <h1>Aroma Camba — Almacén e Inventario</h1>
             <p class="hero-subtitle">
-              Vitrina digital, punto de venta rápido y gestión automatizada de inventario potenciada
-              con inteligencia artificial local en Ollama.
+              Control visual de existencias, registro automático de entradas y salidas (Kardex) y
+              asistente de reposición con inteligencia artificial local en Ollama.
             </p>
             <div class="hero-badges">
               <span class="model-chip">
@@ -329,7 +257,7 @@ onBeforeUnmount(() => {
                 Modelo IA: <strong>{{ MODELO_IA }}</strong>
               </span>
               <button type="button" class="btn btn--hero" @click="handleSuggest">
-                Sugerir reposición IA ({{ productosCriticos.length }})
+                Plan de reposición IA ({{ productosCriticos.length }})
               </button>
             </div>
           </div>
@@ -341,38 +269,38 @@ onBeforeUnmount(() => {
 
         <dl class="kpi-strip">
           <div class="kpi-card">
-            <dt>Catálogo</dt>
-            <dd>{{ products.length }} productos</dd>
+            <dt>Ítems en almacén</dt>
+            <dd>{{ products.length }}</dd>
           </div>
           <div class="kpi-card">
-            <dt>Unidades en vitrina</dt>
+            <dt>Existencias totales</dt>
             <dd>{{ totalUnidades }} u.</dd>
           </div>
           <div class="kpi-card" :class="{ 'kpi-card--warn': productosCriticos.length > 0 }">
-            <dt>Por hornear / reponer</dt>
+            <dt>Bajo stock mínimo</dt>
             <dd>{{ productosCriticos.length }} alertas</dd>
           </div>
-          <div class="kpi-card">
-            <dt>Valor inventario</dt>
-            <dd>{{ formatPrice(valorInventario) }}</dd>
-          </div>
           <div class="kpi-card kpi-card--leaf">
-            <dt>Ventas registradas</dt>
-            <dd>{{ formatPrice(ventasRegistradasBs) }}</dd>
+            <dt>Salud de stock</dt>
+            <dd>{{ saludInventarioPct }} %</dd>
+          </div>
+          <div class="kpi-card">
+            <dt>Valorización total</dt>
+            <dd>{{ formatPrice(valorInventario) }}</dd>
           </div>
         </dl>
       </div>
     </header>
 
-    <!-- Navegación principal por pestañas -->
-    <nav class="tabs-bar" aria-label="Secciones de Aroma Camba">
+    <!-- Navegación por pestañas del inventario -->
+    <nav class="tabs-bar" aria-label="Módulos del sistema de inventario">
       <button
         type="button"
         class="tab-btn"
-        :class="{ 'tab-btn--active': activeTab === 'vitrina' }"
-        @click="activeTab = 'vitrina'"
+        :class="{ 'tab-btn--active': activeTab === 'panel' }"
+        @click="activeTab = 'panel'"
       >
-        Vitrina y Ventas
+        Panel Visual de Stock
         <span class="tab-pill">{{ products.length }}</span>
       </button>
       <button
@@ -381,7 +309,7 @@ onBeforeUnmount(() => {
         :class="{ 'tab-btn--active': activeTab === 'gestion' }"
         @click="activeTab = 'gestion'"
       >
-        Gestión de Productos
+        Altas, Bajas y Tabla
       </button>
       <button
         type="button"
@@ -389,7 +317,7 @@ onBeforeUnmount(() => {
         :class="{ 'tab-btn--active': activeTab === 'reposicion' }"
         @click="activeTab = 'reposicion'"
       >
-        Reposición IA y Movimientos
+        Reposición IA y Kardex
         <span v-if="productosCriticos.length" class="tab-pill tab-pill--warn">
           {{ productosCriticos.length }}
         </span>
@@ -414,9 +342,9 @@ onBeforeUnmount(() => {
       {{ notification.message }}
     </p>
 
-    <!-- TAB 1: VITRINA VISUAL + POS -->
-    <section v-if="activeTab === 'vitrina'" class="vitrina-layout">
-      <div class="vitrina-main">
+    <!-- TAB 1: PANEL VISUAL DE INVENTARIO + CONTROL DE ALMACÉN -->
+    <section v-if="activeTab === 'panel'" class="panel-layout">
+      <div class="panel-main">
         <div class="card toolbar-card">
           <div class="category-chips" role="group" aria-label="Filtrar por categoría">
             <button
@@ -439,12 +367,12 @@ onBeforeUnmount(() => {
             </button>
           </div>
           <div class="search-inline">
-            <label class="sr-only" for="buscar-vitrina">Buscar en vitrina</label>
+            <label class="sr-only" for="buscar-panel">Buscar en inventario</label>
             <input
-              id="buscar-vitrina"
+              id="buscar-panel"
               v-model="search"
               type="search"
-              placeholder="Buscar cuñapé, café, mocochinchi…"
+              placeholder="Buscar producto, categoría o proveedor…"
             />
             <button v-if="hasFilters" type="button" class="btn btn--ghost btn--sm" @click="clearFilters">
               Limpiar
@@ -455,7 +383,6 @@ onBeforeUnmount(() => {
         <CatalogoVisual
           :products="filteredProducts"
           :empty-message="emptyMessage"
-          @agregar-pedido="handleAgregarPedido"
           @entrada="handleEntrada"
           @salida="handleSalida"
           @editar="handleEdit"
@@ -463,25 +390,24 @@ onBeforeUnmount(() => {
         />
       </div>
 
-      <CarritoPedido
-        :items="pedidoConStock"
-        @incrementar="handleIncrementarPedido"
-        @decrementar="handleDecrementarPedido"
-        @quitar="handleQuitarPedido"
-        @vaciar="handleVaciarPedido"
-        @confirmar="handleConfirmarVenta"
+      <ResumenInventario
+        :products="products"
+        @reponer="handleAplicarReposicion"
+        @reponer-todo="handleReponerTodo"
+        @sugerir-ia="handleSuggest"
+        @exportar-csv="handleExportarCSV"
       />
     </section>
 
-    <!-- TAB 2: GESTIÓN CRUD + IMÁGENES + CSV -->
+    <!-- TAB 2: ALTAS, BAJAS Y TABLA CRUD -->
     <section v-else-if="activeTab === 'gestion'" class="layout">
       <section class="card form-card" aria-labelledby="form-title">
-        <h2 id="form-title">{{ editingProduct ? 'Editar producto' : 'Nuevo producto' }}</h2>
+        <h2 id="form-title">{{ editingProduct ? 'Editar ficha de ítem' : 'Registrar nuevo ítem' }}</h2>
         <p class="card-hint">
           {{
             editingProduct
-              ? 'Actualiza los datos, foto o niveles de reposición.'
-              : 'Agrega un nuevo horneado, café o bebida con foto propia o sugerida.'
+              ? 'Actualiza los datos, fotografía o umbrales de stock mínimo y objetivo.'
+              : 'Agrega un producto al almacén con foto propia o sugerida.'
           }}
         </p>
         <ProductForm :product="editingProduct" @save="handleSubmit" @cancel="handleCancel" />
@@ -490,7 +416,7 @@ onBeforeUnmount(() => {
       <section class="card list-card" aria-labelledby="list-title">
         <div class="list-header">
           <h2 id="list-title">
-            Tabla de inventario
+            Tabla de existencias
             <span class="count">{{ filteredProducts.length }}</span>
           </h2>
           <div class="header-tools">
@@ -510,7 +436,7 @@ onBeforeUnmount(() => {
               id="buscar"
               v-model="search"
               type="search"
-              placeholder="Producto, productor o categoría"
+              placeholder="Producto, proveedor o categoría"
             />
           </div>
 
@@ -540,15 +466,15 @@ onBeforeUnmount(() => {
       </section>
     </section>
 
-    <!-- TAB 3: REPOSICIÓN IA Y MOVIMIENTOS -->
+    <!-- TAB 3: REPOSICIÓN IA Y KARDEX -->
     <section v-else-if="activeTab === 'reposicion'" class="stack-section">
       <section class="card suggestions-card" aria-labelledby="suggestions-title" aria-live="polite">
         <div class="suggestions-header">
           <div>
             <h2 id="suggestions-title">Plan de reposición automatizada con IA</h2>
             <p class="card-hint">
-              Calcula las cantidades exactas y el monto estimado en Bs. para productos bajo stock
-              mínimo; Ollama ({{ MODELO_IA }}) redacta la justificación operativa.
+              Calcula las unidades faltantes respecto al stock objetivo y su valorización en Bs.;
+              Ollama ({{ MODELO_IA }}) redacta la justificación operativa.
             </p>
           </div>
           <div class="suggestions-actions">
@@ -579,11 +505,11 @@ onBeforeUnmount(() => {
               {{ sugerenciasAviso }}
             </p>
             <p v-if="sugerencias.length === 0" class="card-hint">
-              ¡Todo al día! Ningún producto está por debajo de su stock mínimo.
+              ¡Almacén equilibrado! Ningún ítem está por debajo de su stock mínimo.
             </p>
             <template v-else>
               <p class="restock-summary">
-                Inversión estimada a precio de vitrina para reposición completa:
+                Valorización estimada de la reposición total al stock objetivo:
                 <strong>{{ formatPrice(costoTotalReposicion) }}</strong>
               </p>
               <ul class="suggestions-list">
@@ -614,22 +540,22 @@ onBeforeUnmount(() => {
         </template>
 
         <p v-else class="card-hint">
-          Tienes <strong>{{ productosCriticos.length }}</strong> producto(s) en o por debajo de su
-          stock mínimo. Presiona <strong>Calcular con Ollama</strong> para generar el plan detallado.
+          Hay <strong>{{ productosCriticos.length }}</strong> ítem(s) en o por debajo de su stock
+          mínimo. Pulsa <strong>Calcular con Ollama</strong> para generar el plan automatizado.
         </p>
       </section>
 
       <section class="card historial-card" aria-labelledby="historial-title">
         <div class="suggestions-header">
           <div>
-            <h2 id="historial-title">Historial automático de movimientos</h2>
+            <h2 id="historial-title">Kardex de movimientos</h2>
             <p class="card-hint">
-              Registro cronológico de ventas, entradas de horno y reposiciones automáticas.
+              Registro cronológico automático de entradas, salidas y reposiciones de almacén.
             </p>
           </div>
           <div class="movement-filters" role="group" aria-label="Filtrar movimientos">
             <button
-              v-for="tipo in ['todos', 'salida', 'entrada', 'reposicion']"
+              v-for="tipo in ['todos', 'entrada', 'salida', 'reposicion']"
               :key="tipo"
               type="button"
               class="chip-filter chip-filter--sm"
@@ -642,7 +568,8 @@ onBeforeUnmount(() => {
         </div>
 
         <p v-if="movimientosFiltrados.length === 0" class="card-hint">
-          No hay movimientos registrados en esta categoría todavía.
+          No hay movimientos registrados todavía. Usa <strong>+1 Entrada</strong>,
+          <strong>−1 Salida</strong> o <strong>Reponer</strong> en cualquier ítem.
         </p>
         <ul v-else class="movements-list">
           <li v-for="movimiento in movimientosFiltrados" :key="movimiento.id" class="movement">
@@ -652,7 +579,6 @@ onBeforeUnmount(() => {
             <span class="movement-name">{{ movimiento.productoNombre }}</span>
             <span class="movement-qty">
               {{ movimiento.tipo === 'salida' ? '−' : '+' }}{{ movimiento.cantidad }} u.
-              <template v-if="movimiento.monto > 0"> ({{ formatPrice(movimiento.monto) }})</template>
             </span>
             <span class="movement-stock">
               {{ movimiento.stockAnterior }} → {{ movimiento.stockNuevo }}
@@ -665,19 +591,19 @@ onBeforeUnmount(() => {
       </section>
     </section>
 
-    <!-- TAB 4: ASISTENTE IA CON CONTEXTO LATERAL -->
+    <!-- TAB 4: ASISTENTE IA LOCAL -->
     <section v-else class="ai-layout">
       <AsistenteIA :productos="products" />
 
       <aside class="card ai-side">
         <h2>Alertas activas en contexto</h2>
         <p class="card-hint">
-          El asistente <strong>{{ MODELO_IA }}</strong> lee estos datos en vivo antes de cada
-          respuesta.
+          El asistente <strong>{{ MODELO_IA }}</strong> consulta estos niveles de inventario en
+          tiempo real antes de responder.
         </p>
 
         <p v-if="productosCriticos.length === 0" class="card-hint">
-          Todos los productos tienen stock saludable.
+          Todos los ítems tienen stock saludable.
         </p>
         <ul v-else class="mini-alerts">
           <li v-for="prod in productosCriticos" :key="prod.id" class="mini-alert-item">
@@ -737,7 +663,7 @@ onBeforeUnmount(() => {
 }
 
 .hero-brand {
-  max-width: 660px;
+  max-width: 680px;
   display: flex;
   flex-direction: column;
   gap: 0.45rem;
@@ -753,13 +679,13 @@ onBeforeUnmount(() => {
 
 .hero-banner h1 {
   color: #ffffff;
-  font-size: clamp(1.9rem, 3.2vw, 2.55rem);
+  font-size: clamp(1.8rem, 3vw, 2.4rem);
   letter-spacing: -0.025em;
 }
 
 .hero-subtitle {
   color: rgba(253, 246, 236, 0.9);
-  font-size: 0.95rem;
+  font-size: 0.94rem;
   line-height: 1.5;
 }
 
@@ -900,14 +826,14 @@ onBeforeUnmount(() => {
   color: var(--warning);
 }
 
-.vitrina-layout {
+.panel-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 330px;
   gap: 1.25rem;
   align-items: start;
 }
 
-.vitrina-main {
+.panel-main {
   display: flex;
   flex-direction: column;
   gap: 1rem;
@@ -1253,7 +1179,7 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 960px) {
-  .vitrina-layout,
+  .panel-layout,
   .layout,
   .ai-layout {
     grid-template-columns: 1fr;

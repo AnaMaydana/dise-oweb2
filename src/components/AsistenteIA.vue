@@ -12,7 +12,7 @@ const props = defineProps({
 const preguntasRapidas = [
   '¿Qué productos necesitan reposición urgente?',
   '¿Cuál es el valor total del inventario en Bs.?',
-  '¿Qué productos tienen más stock para hacer combo cruceño?',
+  '¿Qué ítems tienen mayor excedente de stock en almacén?',
 ]
 
 const mensajes = ref([])
@@ -133,8 +133,8 @@ watch(cargando, () => {
       <div class="asistente-heading">
         <h2 id="asistente-title">Asistente IA de Aroma Camba (Streaming)</h2>
         <p class="card-hint">
-          Respuestas en tiempo real palabra por palabra sobre precios en Bs., stock, combos y
-          reposición usando Ollama local optimizado.
+          Respuestas en tiempo real palabra por palabra sobre existencias, valorización en Bs.,
+          stock mínimo y reposición usando Ollama local optimizado.
         </p>
         <p class="model-pill">
           Modelo IA: <strong>{{ MODELO_IA }}</strong>
