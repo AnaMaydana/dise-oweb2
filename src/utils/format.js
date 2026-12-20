@@ -9,4 +9,15 @@ function formatPrice(value) {
   return `Bs. ${priceFormatter.format(number)}`
 }
 
-export { formatPrice }
+const dateTimeFormatter = new Intl.DateTimeFormat('es-BO', {
+  dateStyle: 'short',
+  timeStyle: 'short',
+})
+
+function formatDateTime(value) {
+  const date = value instanceof Date ? value : new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return dateTimeFormatter.format(date)
+}
+
+export { formatDateTime, formatPrice }

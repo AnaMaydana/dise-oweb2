@@ -1,6 +1,9 @@
 import { ref, watch } from 'vue'
 
 const STORAGE_KEY = 'aroma-camba:productos'
+const MOVEMENTS_STORAGE_KEY = 'aroma-camba:movimientos'
+const MAX_MOVEMENTS = 300
+const TIPOS_MOVIMIENTO = ['entrada', 'salida', 'reposicion']
 
 const seedProducts = [
   {
@@ -150,8 +153,57 @@ function saveProducts(items) {
   }
 }
 
+function normalizeMovement(entry) {
+  if (!entry || typeof entry !== 'object') return null
+
+  const tipo = String(entry.tipo ?? '').trim()
+  if (!TIPOS_MOVIMIENTO.includes(tipo)) return null
+
+  const cantidad = normalizarEnteroNoNegativo(entry.cantidad, 0)
+  if (cantidad <= 0) return null
+
+  const fecha = typeof entry.fecha === 'string' ? entry.fecha : new Date().toISOString()
+
+  return {
+    id: typeof entry.id === 'string' && entry.id ? entry.id : createId(),
+    productoId: String(entry.productoId ?? ''),
+    productoNombre: String(entry.productoNombre ?? 'Producto').trim() || 'Producto',
+    tipo,
+    cantidad,
+    stockAnterior: normalizarEnteroNoNegativo(entry.stockAnterior, 0),
+    stockNuevo: normalizarEnteroNoNegativo(entry.stockNuevo, 0),
+    fecha,
+  }
+}
+
+function loadMovements() {
+  try {
+    const raw = localStorage.getItem(MOVEMENTS_STORAGE_KEY)
+    if (!raw) return []
+
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+
+    return parsed.map(normalizeMovement).filter(Boolean).slice(0, MAX_MOVEMENTS)
+  } catch (error) {
+    console.warn('No se pudo leer el historial de movimientos; se inicia vacío.', error)
+    return []
+  }
+}
+
+function saveMovements(items) {
+  try {
+    localStorage.setItem(MOVEMENTS_STORAGE_KEY, JSON.stringify(items))
+  } catch (error) {
+    console.warn('No se pudo guardar el historial de movimientos en localStorage.', error)
+  }
+}
+
 const products = ref(loadProducts())
 saveProducts(products.value)
+
+const movimientos = ref(loadMovements())
+saveMovements(movimientos.value)
 
 watch(
   products,
@@ -160,6 +212,30 @@ watch(
   },
   { deep: true },
 )
+
+watch(
+  movimientos,
+  (value) => {
+    saveMovements(value)
+  },
+  { deep: true },
+)
+
+function registrarMovimiento({ producto, tipo, cantidad, stockAnterior, stockNuevo }) {
+  const movimiento = {
+    id: createId(),
+    productoId: producto.id,
+    productoNombre: producto.nombre,
+    tipo,
+    cantidad,
+    stockAnterior,
+    stockNuevo,
+    fecha: new Date().toISOString(),
+  }
+
+  movimientos.value = [movimiento, ...movimientos.value].slice(0, MAX_MOVEMENTS)
+  return movimiento
+}
 
 function addProduct(data) {
   const product = normalizeProduct({ ...data, id: createId() })
@@ -184,4 +260,126 @@ function removeProduct(id) {
   return true
 }
 
-export { addProduct, products, removeProduct, updateProduct }
+function ajustarStock(id, delta, tipo) {
+  const current = products.value.find((product) => product.id === id)
+  if (!current) return null
+
+  const stockNuevo = Math.max(0, current.stock + delta)
+  if (stockNuevo === current.stock) return null
+
+  const actualizado = { ...current, stock: stockNuevo }
+  products.value = products.value.map((product) => (product.id === id ? actualizado : product))
+
+  registrarMovimiento({
+    producto: actualizado,
+    tipo,
+    cantidad: Math.abs(stockNuevo - current.stock),
+    stockAnterior: current.stock,
+    stockNuevo,
+  })
+
+  return {
+    producto: actualizado,
+    cantidad: Math.abs(stockNuevo - current.stock),
+    stockAnterior: current.stock,
+    stockNuevo,
+  }
+}
+
+function registrarEntrada(id, cantidad = 1) {
+  const unidades = Math.max(1, Math.trunc(Number(cantidad) || 1))
+  return ajustarStock(id, unidades, 'entrada')
+}
+
+function registrarSalida(id, cantidad = 1) {
+  const unidades = Math.max(1, Math.trunc(Number(cantidad) || 1))
+  return ajustarStock(id, -unidades, 'salida')
+}
+
+function reponerProducto(id) {
+  const current = products.value.find((product) => product.id === id)
+  if (!current) return null
+
+  const stockObjetivo = Math.max(current.stockObjetivo, current.stockMinimo)
+  const cantidad = stockObjetivo - current.stock
+  if (cantidad <= 0) return null
+
+  const actualizado = { ...current, stock: stockObjetivo }
+  products.value = products.value.map((product) => (product.id === id ? actualizado : product))
+
+  registrarMovimiento({
+    producto: actualizado,
+    tipo: 'reposicion',
+    cantidad,
+    stockAnterior: current.stock,
+    stockNuevo: stockObjetivo,
+  })
+
+  return {
+    producto: actualizado,
+    cantidad,
+    stockAnterior: current.stock,
+    stockNuevo: stockObjetivo,
+  }
+}
+
+function reponerTodo() {
+  const ahora = new Date().toISOString()
+  const nuevosMovimientos = []
+  const repuestos = []
+  let totalUnidades = 0
+
+  const actualizados = products.value.map((current) => {
+    if (current.stock > current.stockMinimo) return current
+
+    const stockObjetivo = Math.max(current.stockObjetivo, current.stockMinimo)
+    const cantidad = stockObjetivo - current.stock
+    if (cantidad <= 0) return current
+
+    const actualizado = { ...current, stock: stockObjetivo }
+    totalUnidades += cantidad
+    repuestos.push({
+      id: current.id,
+      nombre: current.nombre,
+      cantidad,
+      stockNuevo: stockObjetivo,
+    })
+    nuevosMovimientos.push({
+      id: createId(),
+      productoId: current.id,
+      productoNombre: current.nombre,
+      tipo: 'reposicion',
+      cantidad,
+      stockAnterior: current.stock,
+      stockNuevo: stockObjetivo,
+      fecha: ahora,
+    })
+
+    return actualizado
+  })
+
+  if (nuevosMovimientos.length === 0) {
+    return { repuestos: [], totalUnidades: 0, cantidadProductos: 0 }
+  }
+
+  products.value = actualizados
+  movimientos.value = [...nuevosMovimientos, ...movimientos.value].slice(0, MAX_MOVEMENTS)
+
+  return {
+    repuestos,
+    totalUnidades,
+    cantidadProductos: repuestos.length,
+  }
+}
+
+export {
+  addProduct,
+  movimientos,
+  products,
+  registrarEntrada,
+  registrarSalida,
+  removeProduct,
+  reponerProducto,
+  reponerTodo,
+  updateProduct,
+}

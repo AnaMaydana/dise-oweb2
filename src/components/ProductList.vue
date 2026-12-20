@@ -12,7 +12,7 @@ defineProps({
   },
 })
 
-const emit = defineEmits(['edit', 'remove'])
+const emit = defineEmits(['edit', 'remove', 'entrada', 'salida'])
 
 function stockClass(product) {
   if (product.stock <= 0) return 'badge--out'
@@ -62,6 +62,29 @@ function stockLabel(product) {
             <span class="reorder">
               mín. {{ product.stockMinimo }} · obj. {{ product.stockObjetivo }}
             </span>
+            <div
+              class="quick-controls"
+              role="group"
+              :aria-label="`Ajuste rápido de stock de ${product.nombre}`"
+            >
+              <button
+                type="button"
+                class="btn btn--ghost btn--sm quick-btn"
+                :disabled="product.stock <= 0"
+                title="Registrar salida de 1 unidad por venta"
+                @click="emit('salida', product)"
+              >
+                −1 venta
+              </button>
+              <button
+                type="button"
+                class="btn btn--ghost btn--sm quick-btn"
+                title="Registrar entrada de 1 unidad por producción o compra"
+                @click="emit('entrada', product)"
+              >
+                +1 entrada
+              </button>
+            </div>
           </td>
           <td>
             <div class="actions">
@@ -196,5 +219,18 @@ tbody tr:hover {
   display: flex;
   justify-content: flex-end;
   gap: 0.35rem;
+}
+
+.quick-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-top: 0.4rem;
+}
+
+.quick-btn {
+  padding: 0.2rem 0.45rem;
+  font-size: 0.72rem;
+  white-space: nowrap;
 }
 </style>
