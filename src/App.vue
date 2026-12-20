@@ -1,28 +1,36 @@
 <script setup>
 import { computed, onBeforeUnmount, ref } from 'vue'
 import AsistenteIA from './components/AsistenteIA.vue'
+import CarritoPedido from './components/CarritoPedido.vue'
+import CatalogoVisual from './components/CatalogoVisual.vue'
 import OllamaStatusBadge from './components/OllamaStatusBadge.vue'
 import ProductForm from './components/ProductForm.vue'
 import ProductList from './components/ProductList.vue'
 import {
   addProduct,
+  exportarCSV,
   movimientos,
   products,
   registrarEntrada,
   registrarSalida,
+  registrarVentaPedido,
   removeProduct,
   reponerProducto,
   reponerTodo,
+  restablecerCatalogo,
   updateProduct,
 } from './composables/useProducts'
 import { MODELO_IA } from './services/asistente'
 import { solicitarRecomendaciones } from './services/recomendaciones'
 import { formatDateTime, formatPrice } from './utils/format'
 
+const activeTab = ref('vitrina')
 const search = ref('')
 const categoriaFiltro = ref('')
+const filtroMovimiento = ref('todos')
 const editingProduct = ref(null)
 const notification = ref(null)
+const pedido = ref([])
 
 const sugerencias = ref([])
 const sugerenciasAviso = ref('')
@@ -47,7 +55,7 @@ const filteredProducts = computed(() => {
     if (categoriaFiltro.value && product.categoria !== categoriaFiltro.value) return false
     if (!term) return true
 
-    return [product.nombre, product.marca, product.categoria].some((value) =>
+    return [product.nombre, product.marca, product.categoria, product.descripcion].some((value) =>
       String(value ?? '').toLowerCase().includes(term),
     )
   })
@@ -61,17 +69,56 @@ const valorInventario = computed(() =>
   products.value.reduce((total, product) => total + product.precio * product.stock, 0),
 )
 
-const productosPorReponer = computed(
-  () => products.value.filter((product) => product.stock <= product.stockMinimo).length,
+const productosCriticos = computed(() =>
+  products.value.filter((product) => product.stock <= product.stockMinimo),
+)
+
+const ventasRegistradasBs = computed(() =>
+  movimientos.value
+    .filter((m) => m.tipo === 'salida')
+    .reduce((acc, m) => acc + (Number(m.monto) || 0), 0),
+)
+
+const costoTotalReposicion = computed(() =>
+  sugerencias.value.reduce((acc, item) => acc + (Number(item.costoEstimado) || 0), 0),
 )
 
 const hasFilters = computed(() => Boolean(search.value.trim() || categoriaFiltro.value))
 
-const movimientosRecientes = computed(() => movimientos.value.slice(0, 15))
+const movimientosFiltrados = computed(() => {
+  const base =
+    filtroMovimiento.value === 'todos'
+      ? movimientos.value
+      : movimientos.value.filter((m) => m.tipo === filtroMovimiento.value)
+  return base.slice(0, 25)
+})
+
+const pedidoConStock = computed(() =>
+  pedido.value
+    .map((item) => {
+      const prod = products.value.find((p) => p.id === item.id)
+      if (!prod || prod.stock <= 0) return null
+      return {
+        id: prod.id,
+        nombre: prod.nombre,
+        precio: prod.precio,
+        imagen: prod.imagen,
+        stockDisponible: prod.stock,
+        cantidad: Math.min(item.cantidad, prod.stock),
+      }
+    })
+    .filter(Boolean),
+)
+
+const emptyMessage = computed(() =>
+  products.value.length === 0
+    ? 'Aún no hay productos registrados. Agrega el primero en la pestaña Gestión.'
+    : 'Ningún producto coincide con la búsqueda o el filtro.',
+)
 
 const etiquetasMovimiento = {
   entrada: 'Entrada',
-  salida: 'Salida',
+  salida: 'Venta / Salida',
   reposicion: 'Reposición',
 }
 
@@ -79,18 +126,12 @@ function etiquetaMovimiento(tipo) {
   return etiquetasMovimiento[tipo] || tipo
 }
 
-const emptyMessage = computed(() =>
-  products.value.length === 0
-    ? 'Aún no hay productos registrados. Agrega el primero con el formulario.'
-    : 'Ningún producto coincide con la búsqueda o el filtro.',
-)
-
 function notify(message, type = 'success') {
   notification.value = { message, type }
   clearTimeout(notificationTimer)
   notificationTimer = setTimeout(() => {
     notification.value = null
-  }, 4000)
+  }, 4200)
 }
 
 function handleSubmit(data) {
@@ -107,6 +148,7 @@ function handleSubmit(data) {
 
 function handleEdit(product) {
   editingProduct.value = { ...product }
+  activeTab.value = 'gestion'
 }
 
 function handleCancel() {
@@ -115,11 +157,12 @@ function handleCancel() {
 
 function handleRemove(product) {
   const confirmed = window.confirm(
-    `¿Eliminar «${product.nombre}» del inventario? Esta acción no se puede deshacer.`,
+    `¿Eliminar «${product.nombre}» del catálogo? Esta acción no se puede deshacer.`,
   )
   if (!confirmed) return
 
   removeProduct(product.id)
+  pedido.value = pedido.value.filter((item) => item.id !== product.id)
   if (editingProduct.value && editingProduct.value.id === product.id) {
     editingProduct.value = null
   }
@@ -131,14 +174,65 @@ function clearFilters() {
   categoriaFiltro.value = ''
 }
 
+function handleAgregarPedido(product) {
+  if (product.stock <= 0) return
+  const existente = pedido.value.find((item) => item.id === product.id)
+  if (existente) {
+    if (existente.cantidad >= product.stock) {
+      notify(`Ya agregaste todo el stock disponible de «${product.nombre}».`, 'info')
+      return
+    }
+    existente.cantidad += 1
+  } else {
+    pedido.value = [...pedido.value, { id: product.id, cantidad: 1 }]
+  }
+}
+
+function handleIncrementarPedido(id) {
+  const prod = products.value.find((p) => p.id === id)
+  const item = pedido.value.find((i) => i.id === id)
+  if (prod && item && item.cantidad < prod.stock) {
+    item.cantidad += 1
+  }
+}
+
+function handleDecrementarPedido(id) {
+  const item = pedido.value.find((i) => i.id === id)
+  if (!item) return
+  if (item.cantidad <= 1) {
+    pedido.value = pedido.value.filter((i) => i.id !== id)
+  } else {
+    item.cantidad -= 1
+  }
+}
+
+function handleQuitarPedido(id) {
+  pedido.value = pedido.value.filter((i) => i.id !== id)
+}
+
+function handleVaciarPedido() {
+  pedido.value = []
+}
+
+function handleConfirmarVenta() {
+  if (pedidoConStock.value.length === 0) return
+  const resultado = registrarVentaPedido(pedidoConStock.value)
+  pedido.value = []
+  if (resultado.totalUnidades > 0) {
+    notify(
+      `Venta confirmada: ${resultado.totalUnidades} u. por ${formatPrice(resultado.totalBs)}. Stock actualizado automáticamente.`,
+    )
+  }
+}
+
 function handleSalida(product) {
   const result = registrarSalida(product.id)
   if (!result) {
-    notify(`«${product.nombre}» no tiene stock disponible para registrar una salida.`, 'danger')
+    notify(`«${product.nombre}» no tiene stock disponible.`, 'danger')
     return
   }
   notify(
-    `Salida por venta: «${product.nombre}» −${result.cantidad} (stock ${result.stockAnterior} → ${result.stockNuevo}).`,
+    `Venta rápida: «${product.nombre}» −1 (stock ${result.stockAnterior} → ${result.stockNuevo}).`,
   )
 }
 
@@ -146,7 +240,7 @@ function handleEntrada(product) {
   const result = registrarEntrada(product.id)
   if (!result) return
   notify(
-    `Entrada por producción/compra: «${product.nombre}» +${result.cantidad} (stock ${result.stockAnterior} → ${result.stockNuevo}).`,
+    `Producción/entrada: «${product.nombre}» +1 (stock ${result.stockAnterior} → ${result.stockNuevo}).`,
   )
 }
 
@@ -158,7 +252,7 @@ function handleAplicarReposicion(item) {
   }
   sugerencias.value = sugerencias.value.filter((sugerencia) => sugerencia.id !== item.id)
   notify(
-    `Reposición aplicada: «${item.nombre}» +${result.cantidad} (stock ${result.stockAnterior} → ${result.stockNuevo}).`,
+    `Reposición aplicada: «${item.nombre}» +${result.cantidad} u. (stock ${result.stockAnterior} → ${result.stockNuevo}).`,
   )
 }
 
@@ -171,11 +265,26 @@ function handleReponerTodo() {
   const repuestosIds = new Set(result.repuestos.map((item) => item.id))
   sugerencias.value = sugerencias.value.filter((item) => !repuestosIds.has(item.id))
   notify(
-    `Reposición automática aplicada a ${result.cantidadProductos} producto(s) (+${result.totalUnidades} unidades).`,
+    `Reposición automática aplicada a ${result.cantidadProductos} producto(s) (+${result.totalUnidades} u.).`,
   )
 }
 
+function handleExportarCSV() {
+  exportarCSV()
+  notify('Catálogo exportado en formato CSV.')
+}
+
+function handleRestablecer() {
+  if (!window.confirm('¿Restaurar los 8 productos cruceños iniciales y limpiar el historial?')) return
+  restablecerCatalogo()
+  pedido.value = []
+  sugerencias.value = []
+  sugerenciasSolicitadas.value = false
+  notify('Catálogo inicial de Aroma Camba restaurado.')
+}
+
 async function handleSuggest() {
+  activeTab.value = 'reposicion'
   sugerenciasSolicitadas.value = true
   sugerenciasCargando.value = true
   sugerenciasError.value = ''
@@ -203,42 +312,97 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="app-shell">
-    <header class="app-header">
-      <div class="app-heading">
-        <p class="eyebrow">Santa Cruz de la Sierra · Emprendimiento Local</p>
-        <h1>Aroma Camba — Café y Horneados</h1>
-        <p class="subtitle">
-          Gestión de catálogo e inventario diario de horneados típicos, cafés de origen y bebidas
-          cruceñas con apoyo de IA local mediante Ollama.
-        </p>
-        <p class="model-badge">
-          <span class="model-badge__dot" aria-hidden="true"></span>
-          Modelo IA activo: <strong>{{ MODELO_IA }}</strong>
-        </p>
-      </div>
+    <!-- Hero editorial de marca -->
+    <header class="hero-banner">
+      <div class="hero-overlay">
+        <div class="hero-top">
+          <div class="hero-brand">
+            <span class="hero-eyebrow">Santa Cruz de la Sierra · Café &amp; Horneados Típicos</span>
+            <h1>Aroma Camba</h1>
+            <p class="hero-subtitle">
+              Vitrina digital, punto de venta rápido y gestión automatizada de inventario potenciada
+              con inteligencia artificial local en Ollama.
+            </p>
+            <div class="hero-badges">
+              <span class="model-chip">
+                <span class="chip-dot" aria-hidden="true"></span>
+                Modelo IA: <strong>{{ MODELO_IA }}</strong>
+              </span>
+              <button type="button" class="btn btn--hero" @click="handleSuggest">
+                Sugerir reposición IA ({{ productosCriticos.length }})
+              </button>
+            </div>
+          </div>
 
-      <div class="header-side">
-        <OllamaStatusBadge />
-        <dl class="stats">
-          <div>
-            <dt>Productos</dt>
-            <dd>{{ products.length }}</dd>
+          <div class="hero-status">
+            <OllamaStatusBadge />
           </div>
-          <div>
-            <dt>Unidades</dt>
-            <dd>{{ totalUnidades }}</dd>
+        </div>
+
+        <dl class="kpi-strip">
+          <div class="kpi-card">
+            <dt>Catálogo</dt>
+            <dd>{{ products.length }} productos</dd>
           </div>
-          <div>
-            <dt>Por reponer</dt>
-            <dd class="stat-alert">{{ productosPorReponer }}</dd>
+          <div class="kpi-card">
+            <dt>Unidades en vitrina</dt>
+            <dd>{{ totalUnidades }} u.</dd>
           </div>
-          <div>
-            <dt>Valor total</dt>
+          <div class="kpi-card" :class="{ 'kpi-card--warn': productosCriticos.length > 0 }">
+            <dt>Por hornear / reponer</dt>
+            <dd>{{ productosCriticos.length }} alertas</dd>
+          </div>
+          <div class="kpi-card">
+            <dt>Valor inventario</dt>
             <dd>{{ formatPrice(valorInventario) }}</dd>
+          </div>
+          <div class="kpi-card kpi-card--leaf">
+            <dt>Ventas registradas</dt>
+            <dd>{{ formatPrice(ventasRegistradasBs) }}</dd>
           </div>
         </dl>
       </div>
     </header>
+
+    <!-- Navegación principal por pestañas -->
+    <nav class="tabs-bar" aria-label="Secciones de Aroma Camba">
+      <button
+        type="button"
+        class="tab-btn"
+        :class="{ 'tab-btn--active': activeTab === 'vitrina' }"
+        @click="activeTab = 'vitrina'"
+      >
+        Vitrina y Ventas
+        <span class="tab-pill">{{ products.length }}</span>
+      </button>
+      <button
+        type="button"
+        class="tab-btn"
+        :class="{ 'tab-btn--active': activeTab === 'gestion' }"
+        @click="activeTab = 'gestion'"
+      >
+        Gestión de Productos
+      </button>
+      <button
+        type="button"
+        class="tab-btn"
+        :class="{ 'tab-btn--active': activeTab === 'reposicion' }"
+        @click="activeTab = 'reposicion'"
+      >
+        Reposición IA y Movimientos
+        <span v-if="productosCriticos.length" class="tab-pill tab-pill--warn">
+          {{ productosCriticos.length }}
+        </span>
+      </button>
+      <button
+        type="button"
+        class="tab-btn"
+        :class="{ 'tab-btn--active': activeTab === 'asistente' }"
+        @click="activeTab = 'asistente'"
+      >
+        Asistente IA Local
+      </button>
+    </nav>
 
     <p
       v-if="notification"
@@ -250,14 +414,74 @@ onBeforeUnmount(() => {
       {{ notification.message }}
     </p>
 
-    <main class="layout">
+    <!-- TAB 1: VITRINA VISUAL + POS -->
+    <section v-if="activeTab === 'vitrina'" class="vitrina-layout">
+      <div class="vitrina-main">
+        <div class="card toolbar-card">
+          <div class="category-chips" role="group" aria-label="Filtrar por categoría">
+            <button
+              type="button"
+              class="chip-filter"
+              :class="{ 'chip-filter--active': !categoriaFiltro }"
+              @click="categoriaFiltro = ''"
+            >
+              Todos
+            </button>
+            <button
+              v-for="cat in categorias"
+              :key="cat"
+              type="button"
+              class="chip-filter"
+              :class="{ 'chip-filter--active': categoriaFiltro === cat }"
+              @click="categoriaFiltro = cat"
+            >
+              {{ cat }}
+            </button>
+          </div>
+          <div class="search-inline">
+            <label class="sr-only" for="buscar-vitrina">Buscar en vitrina</label>
+            <input
+              id="buscar-vitrina"
+              v-model="search"
+              type="search"
+              placeholder="Buscar cuñapé, café, mocochinchi…"
+            />
+            <button v-if="hasFilters" type="button" class="btn btn--ghost btn--sm" @click="clearFilters">
+              Limpiar
+            </button>
+          </div>
+        </div>
+
+        <CatalogoVisual
+          :products="filteredProducts"
+          :empty-message="emptyMessage"
+          @agregar-pedido="handleAgregarPedido"
+          @entrada="handleEntrada"
+          @salida="handleSalida"
+          @editar="handleEdit"
+          @reponer="handleAplicarReposicion"
+        />
+      </div>
+
+      <CarritoPedido
+        :items="pedidoConStock"
+        @incrementar="handleIncrementarPedido"
+        @decrementar="handleDecrementarPedido"
+        @quitar="handleQuitarPedido"
+        @vaciar="handleVaciarPedido"
+        @confirmar="handleConfirmarVenta"
+      />
+    </section>
+
+    <!-- TAB 2: GESTIÓN CRUD + IMÁGENES + CSV -->
+    <section v-else-if="activeTab === 'gestion'" class="layout">
       <section class="card form-card" aria-labelledby="form-title">
         <h2 id="form-title">{{ editingProduct ? 'Editar producto' : 'Nuevo producto' }}</h2>
         <p class="card-hint">
           {{
             editingProduct
-              ? 'Modifica los datos del producto y guarda los cambios.'
-              : 'Registra un horneado, café o bebida en el catálogo local.'
+              ? 'Actualiza los datos, foto o niveles de reposición.'
+              : 'Agrega un nuevo horneado, café o bebida con foto propia o sugerida.'
           }}
         </p>
         <ProductForm :product="editingProduct" @save="handleSubmit" @cancel="handleCancel" />
@@ -266,12 +490,17 @@ onBeforeUnmount(() => {
       <section class="card list-card" aria-labelledby="list-title">
         <div class="list-header">
           <h2 id="list-title">
-            Catálogo e inventario
+            Tabla de inventario
             <span class="count">{{ filteredProducts.length }}</span>
           </h2>
-          <button type="button" class="btn" :disabled="sugerenciasCargando" @click="handleSuggest">
-            {{ sugerenciasCargando ? 'Analizando…' : 'Sugerir reposición (IA)' }}
-          </button>
+          <div class="header-tools">
+            <button type="button" class="btn btn--ghost btn--sm" @click="handleExportarCSV">
+              Exportar CSV
+            </button>
+            <button type="button" class="btn btn--ghost btn--sm" @click="handleRestablecer">
+              Restaurar demo
+            </button>
+          </div>
         </div>
 
         <div class="filters">
@@ -281,7 +510,7 @@ onBeforeUnmount(() => {
               id="buscar"
               v-model="search"
               type="search"
-              placeholder="Producto, proveedor o categoría"
+              placeholder="Producto, productor o categoría"
             />
           </div>
 
@@ -309,123 +538,164 @@ onBeforeUnmount(() => {
           @salida="handleSalida"
         />
       </section>
-    </main>
-
-    <section class="card historial-card" aria-labelledby="historial-title">
-      <div class="suggestions-header">
-        <div>
-          <h2 id="historial-title">Historial de movimientos</h2>
-          <p class="card-hint">
-            Entradas (+1), salidas (−1 venta) y reposiciones registradas automáticamente con fecha
-            y hora en este navegador.
-          </p>
-        </div>
-        <span class="count">{{ movimientos.length }}</span>
-      </div>
-
-      <p v-if="movimientos.length === 0" class="card-hint">
-        Aún no hay movimientos registrados. Usa los botones rápidos de cada producto o aplica una
-        reposición.
-      </p>
-      <ul v-else class="movements-list">
-        <li v-for="movimiento in movimientosRecientes" :key="movimiento.id" class="movement">
-          <span class="movement-type" :class="`movement-type--${movimiento.tipo}`">
-            {{ etiquetaMovimiento(movimiento.tipo) }}
-          </span>
-          <span class="movement-name">{{ movimiento.productoNombre }}</span>
-          <span class="movement-qty">
-            {{ movimiento.tipo === 'salida' ? '−' : '+' }}{{ movimiento.cantidad }}
-          </span>
-          <span class="movement-stock">
-            {{ movimiento.stockAnterior }} → {{ movimiento.stockNuevo }}
-          </span>
-          <time class="movement-date" :datetime="movimiento.fecha">
-            {{ formatDateTime(movimiento.fecha) }}
-          </time>
-        </li>
-      </ul>
     </section>
 
-    <AsistenteIA :productos="products" />
-
-    <section
-      v-if="sugerenciasSolicitadas"
-      class="card suggestions-card"
-      aria-labelledby="suggestions-title"
-      aria-live="polite"
-    >
-      <div class="suggestions-header">
-        <div>
-          <h2 id="suggestions-title">Sugerencias de reposición y horneado</h2>
-          <p class="card-hint">
-            Las cantidades se calculan en el servidor local según stock mínimo y objetivo. Ollama
-            redacta la explicación operativa para el equipo de Aroma Camba.
-          </p>
-          <p class="model-pill">
-            Modelo IA: <strong>{{ MODELO_IA }}</strong>
-          </p>
+    <!-- TAB 3: REPOSICIÓN IA Y MOVIMIENTOS -->
+    <section v-else-if="activeTab === 'reposicion'" class="stack-section">
+      <section class="card suggestions-card" aria-labelledby="suggestions-title" aria-live="polite">
+        <div class="suggestions-header">
+          <div>
+            <h2 id="suggestions-title">Plan de reposición automatizada con IA</h2>
+            <p class="card-hint">
+              Calcula las cantidades exactas y el monto estimado en Bs. para productos bajo stock
+              mínimo; Ollama ({{ MODELO_IA }}) redacta la justificación operativa.
+            </p>
+          </div>
+          <div class="suggestions-actions">
+            <button type="button" class="btn btn--sm" :disabled="sugerenciasCargando" @click="handleSuggest">
+              {{ sugerenciasCargando ? 'Analizando…' : 'Calcular con Ollama' }}
+            </button>
+            <button
+              v-if="!sugerenciasCargando && productosCriticos.length > 0"
+              type="button"
+              class="btn btn--ghost btn--sm"
+              @click="handleReponerTodo"
+            >
+              Reponer todo automáticamente
+            </button>
+          </div>
         </div>
-        <div class="suggestions-actions">
-          <button
-            v-if="!sugerenciasCargando && sugerencias.length > 0"
-            type="button"
-            class="btn btn--sm"
-            @click="handleReponerTodo"
-          >
-            Reponer todo automáticamente
-          </button>
-          <button
-            v-if="!sugerenciasCargando"
-            type="button"
-            class="btn btn--ghost btn--sm"
-            @click="handleSuggest"
-          >
-            Actualizar
-          </button>
-        </div>
-      </div>
 
-      <p v-if="sugerenciasError" class="notification notification--danger" role="alert">
-        {{ sugerenciasError }}
-      </p>
-
-      <template v-else>
-        <p v-if="sugerenciasCargando" class="card-hint" role="status">
-          Consultando al servidor local y a Ollama…
+        <p v-if="sugerenciasError" class="notification notification--danger" role="alert">
+          {{ sugerenciasError }}
         </p>
-        <template v-else>
-          <p v-if="sugerenciasAviso" class="notification notification--info" role="status">
-            {{ sugerenciasAviso }}
+
+        <template v-else-if="sugerenciasSolicitadas">
+          <p v-if="sugerenciasCargando" class="card-hint" role="status">
+            Consultando a {{ MODELO_IA }}…
           </p>
-          <p v-if="sugerencias.length === 0" class="card-hint">
-            Todos los productos están por encima de su stock mínimo.
-          </p>
-          <ul v-else class="suggestions-list">
-            <li v-for="item in sugerencias" :key="item.id" class="suggestion">
-              <div class="suggestion-head">
-                <span class="suggestion-name">{{ item.nombre }}</span>
-                <span class="suggestion-qty">Reponer {{ item.cantidad }}</span>
-              </div>
-              <p class="suggestion-detail">
-                Stock {{ item.stock }} · mínimo {{ item.stockMinimo }} · objetivo
-                {{ item.stockObjetivo }}
+          <template v-else>
+            <p v-if="sugerenciasAviso" class="notification notification--info" role="status">
+              {{ sugerenciasAviso }}
+            </p>
+            <p v-if="sugerencias.length === 0" class="card-hint">
+              ¡Todo al día! Ningún producto está por debajo de su stock mínimo.
+            </p>
+            <template v-else>
+              <p class="restock-summary">
+                Inversión estimada a precio de vitrina para reposición completa:
+                <strong>{{ formatPrice(costoTotalReposicion) }}</strong>
               </p>
-              <p class="suggestion-text">{{ item.explicacion }}</p>
-              <button
-                type="button"
-                class="btn btn--sm suggestion-apply"
-                @click="handleAplicarReposicion(item)"
-              >
-                Aplicar reposición
-              </button>
-            </li>
-          </ul>
-          <p v-if="sugerenciasMotor === 'ollama'" class="suggestions-source">
-            Explicaciones generadas localmente con Ollama ({{ sugerenciasModelo || MODELO_IA }}).
-            Las cantidades fueron calculadas por el servidor.
-          </p>
+              <ul class="suggestions-list">
+                <li v-for="item in sugerencias" :key="item.id" class="suggestion">
+                  <div class="suggestion-head">
+                    <span class="suggestion-name">{{ item.nombre }}</span>
+                    <span class="suggestion-qty">+{{ item.cantidad }} u.</span>
+                  </div>
+                  <p class="suggestion-detail">
+                    Stock {{ item.stock }} · mín. {{ item.stockMinimo }} · obj. {{ item.stockObjetivo }}
+                    <span v-if="item.costoEstimado"> · {{ formatPrice(item.costoEstimado) }}</span>
+                  </p>
+                  <p class="suggestion-text">{{ item.explicacion }}</p>
+                  <button
+                    type="button"
+                    class="btn btn--sm suggestion-apply"
+                    @click="handleAplicarReposicion(item)"
+                  >
+                    Aplicar reposición
+                  </button>
+                </li>
+              </ul>
+              <p v-if="sugerenciasMotor === 'ollama'" class="suggestions-source">
+                Explicaciones generadas localmente con Ollama ({{ sugerenciasModelo || MODELO_IA }}).
+              </p>
+            </template>
+          </template>
         </template>
-      </template>
+
+        <p v-else class="card-hint">
+          Tienes <strong>{{ productosCriticos.length }}</strong> producto(s) en o por debajo de su
+          stock mínimo. Presiona <strong>Calcular con Ollama</strong> para generar el plan detallado.
+        </p>
+      </section>
+
+      <section class="card historial-card" aria-labelledby="historial-title">
+        <div class="suggestions-header">
+          <div>
+            <h2 id="historial-title">Historial automático de movimientos</h2>
+            <p class="card-hint">
+              Registro cronológico de ventas, entradas de horno y reposiciones automáticas.
+            </p>
+          </div>
+          <div class="movement-filters" role="group" aria-label="Filtrar movimientos">
+            <button
+              v-for="tipo in ['todos', 'salida', 'entrada', 'reposicion']"
+              :key="tipo"
+              type="button"
+              class="chip-filter chip-filter--sm"
+              :class="{ 'chip-filter--active': filtroMovimiento === tipo }"
+              @click="filtroMovimiento = tipo"
+            >
+              {{ tipo === 'todos' ? 'Todos' : etiquetaMovimiento(tipo) }}
+            </button>
+          </div>
+        </div>
+
+        <p v-if="movimientosFiltrados.length === 0" class="card-hint">
+          No hay movimientos registrados en esta categoría todavía.
+        </p>
+        <ul v-else class="movements-list">
+          <li v-for="movimiento in movimientosFiltrados" :key="movimiento.id" class="movement">
+            <span class="movement-type" :class="`movement-type--${movimiento.tipo}`">
+              {{ etiquetaMovimiento(movimiento.tipo) }}
+            </span>
+            <span class="movement-name">{{ movimiento.productoNombre }}</span>
+            <span class="movement-qty">
+              {{ movimiento.tipo === 'salida' ? '−' : '+' }}{{ movimiento.cantidad }} u.
+              <template v-if="movimiento.monto > 0"> ({{ formatPrice(movimiento.monto) }})</template>
+            </span>
+            <span class="movement-stock">
+              {{ movimiento.stockAnterior }} → {{ movimiento.stockNuevo }}
+            </span>
+            <time class="movement-date" :datetime="movimiento.fecha">
+              {{ formatDateTime(movimiento.fecha) }}
+            </time>
+          </li>
+        </ul>
+      </section>
+    </section>
+
+    <!-- TAB 4: ASISTENTE IA CON CONTEXTO LATERAL -->
+    <section v-else class="ai-layout">
+      <AsistenteIA :productos="products" />
+
+      <aside class="card ai-side">
+        <h2>Alertas activas en contexto</h2>
+        <p class="card-hint">
+          El asistente <strong>{{ MODELO_IA }}</strong> lee estos datos en vivo antes de cada
+          respuesta.
+        </p>
+
+        <p v-if="productosCriticos.length === 0" class="card-hint">
+          Todos los productos tienen stock saludable.
+        </p>
+        <ul v-else class="mini-alerts">
+          <li v-for="prod in productosCriticos" :key="prod.id" class="mini-alert-item">
+            <img :src="prod.imagen" :alt="prod.nombre" />
+            <div class="mini-alert-info">
+              <strong>{{ prod.nombre }}</strong>
+              <span>Stock {{ prod.stock }} / mín. {{ prod.stockMinimo }}</span>
+            </div>
+            <button
+              type="button"
+              class="btn btn--ghost btn--sm"
+              @click="handleAplicarReposicion(prod)"
+            >
+              Reponer
+            </button>
+          </li>
+        </ul>
+      </aside>
     </section>
   </div>
 </template>
@@ -433,151 +703,311 @@ onBeforeUnmount(() => {
 <style scoped>
 .app-shell {
   width: 100%;
-  max-width: 1120px;
+  max-width: 1220px;
   margin: 0 auto;
-  padding: 2rem 1.25rem 3rem;
+  padding: 1.25rem 1.25rem 3rem;
   display: flex;
   flex-direction: column;
-  gap: 1.5rem;
+  gap: 1.25rem;
 }
 
-.app-header {
+.hero-banner {
+  border-radius: 22px;
+  overflow: hidden;
+  background:
+    linear-gradient(125deg, rgba(28, 15, 8, 0.9) 0%, rgba(56, 26, 12, 0.78) 55%, rgba(20, 48, 34, 0.74) 100%),
+    url('/images/hero-aroma.jpg') center/cover no-repeat;
+  color: #fdf6ec;
+  box-shadow: 0 22px 48px -28px rgba(32, 16, 6, 0.65);
+}
+
+.hero-overlay {
+  padding: 1.75rem 1.75rem 1.45rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.4rem;
+}
+
+.hero-top {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
   justify-content: space-between;
-  gap: 1.5rem;
+  align-items: flex-start;
+  gap: 1.2rem;
 }
 
-.header-side {
+.hero-brand {
+  max-width: 660px;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
-  gap: 0.75rem;
-  max-width: 100%;
+  gap: 0.45rem;
 }
 
-.app-heading {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  max-width: 560px;
-}
-
-.eyebrow {
-  font-size: 0.75rem;
+.hero-eyebrow {
+  font-size: 0.74rem;
   font-weight: 700;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: var(--leaf);
+  color: #facc15;
 }
 
-.subtitle {
+.hero-banner h1 {
+  color: #ffffff;
+  font-size: clamp(1.9rem, 3.2vw, 2.55rem);
+  letter-spacing: -0.025em;
+}
+
+.hero-subtitle {
+  color: rgba(253, 246, 236, 0.9);
   font-size: 0.95rem;
+  line-height: 1.5;
 }
 
-.model-badge {
+.hero-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+  margin-top: 0.35rem;
+}
+
+.model-chip {
   display: inline-flex;
   align-items: center;
-  align-self: flex-start;
   gap: 0.45rem;
-  max-width: 100%;
-  margin-top: 0.35rem;
-  padding: 0.35rem 0.75rem;
-  border: 1px solid var(--accent-border);
+  padding: 0.4rem 0.85rem;
   border-radius: 999px;
-  background: var(--accent-bg);
-  color: var(--accent);
-  font-size: 0.82rem;
-  line-height: 1.35;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.12);
+  color: #fdf6ec;
+  font-size: 0.8rem;
+  backdrop-filter: blur(8px);
 }
 
-.model-badge strong {
-  color: var(--text-h);
-  font-weight: 700;
-  overflow-wrap: anywhere;
-}
-
-.model-badge__dot {
-  flex: 0 0 auto;
+.chip-dot {
   width: 0.5rem;
   height: 0.5rem;
   border-radius: 50%;
-  background: var(--leaf);
+  background: #4ade80;
 }
 
-.model-pill {
-  display: inline-flex;
-  align-items: center;
-  align-self: flex-start;
-  gap: 0.4rem;
-  max-width: 100%;
-  margin-top: 0.35rem;
-  padding: 0.25rem 0.65rem;
-  border: 1px solid var(--accent-border);
-  border-radius: 999px;
-  background: var(--accent-bg);
-  color: var(--accent);
-  font-size: 0.78rem;
-  line-height: 1.35;
+.btn--hero {
+  background: #f59e0b;
+  color: #1f1208;
+  font-size: 0.84rem;
 }
 
-.model-pill::before {
-  content: '';
-  flex: 0 0 auto;
-  width: 0.4rem;
-  height: 0.4rem;
-  border-radius: 50%;
-  background: var(--accent);
+.btn--hero:hover {
+  background: #fbbf24;
 }
 
-.model-pill strong {
-  color: var(--text-h);
-  font-weight: 700;
-  overflow-wrap: anywhere;
+.kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.75rem;
+  margin: 0;
 }
 
-.stats {
+.kpi-card {
+  padding: 0.75rem 0.95rem;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.11);
+  backdrop-filter: blur(8px);
+}
+
+.kpi-card--warn {
+  border-color: rgba(251, 191, 36, 0.55);
+  background: rgba(217, 119, 6, 0.25);
+}
+
+.kpi-card--leaf {
+  border-color: rgba(74, 222, 128, 0.42);
+  background: rgba(22, 101, 52, 0.3);
+}
+
+.kpi-card dt {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: rgba(253, 246, 236, 0.82);
+}
+
+.kpi-card dd {
+  margin: 0.18rem 0 0;
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabs-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 1.35rem;
-  margin: 0;
-  padding: 0.8rem 1.15rem;
+  gap: 0.5rem;
+  padding: 0.45rem;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 16px;
   background: var(--surface);
   box-shadow: var(--shadow);
 }
 
-.stats div {
+.tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.58rem 1rem;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--text);
+  font-weight: 600;
+  font-size: 0.88rem;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.tab-btn:hover {
+  background: var(--surface-alt);
+  color: var(--text-h);
+}
+
+.tab-btn--active {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.tab-btn--active:hover {
+  background: var(--accent-strong);
+  color: var(--accent-contrast);
+}
+
+.tab-pill {
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.tab-btn:not(.tab-btn--active) .tab-pill {
+  background: var(--surface-alt);
+  color: var(--text-h);
+}
+
+.tab-btn:not(.tab-btn--active) .tab-pill--warn {
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+
+.vitrina-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 330px;
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.vitrina-main {
   display: flex;
   flex-direction: column;
-  gap: 0.1rem;
+  gap: 1rem;
 }
 
-.stats dt {
-  font-size: 0.72rem;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+.toolbar-card {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem;
 }
 
-.stats dd {
-  margin: 0;
-  font-size: 1.1rem;
-  font-weight: 700;
+.category-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.chip-filter {
+  padding: 0.35rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-alt);
+  color: var(--text);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.chip-filter--sm {
+  padding: 0.25rem 0.6rem;
+  font-size: 0.75rem;
+}
+
+.chip-filter--active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.search-inline {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex: 1 1 220px;
+  max-width: 310px;
+}
+
+.search-inline input {
+  width: 100%;
+  padding: 0.45rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
   color: var(--text-h);
-  font-variant-numeric: tabular-nums;
+  font-size: 0.86rem;
 }
 
-.stat-alert {
-  color: var(--warning) !important;
+.layout {
+  display: grid;
+  grid-template-columns: minmax(310px, 390px) minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.stack-section {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.ai-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 330px;
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  padding: 1.2rem;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.card-hint {
+  font-size: 0.85rem;
 }
 
 .notification {
   padding: 0.7rem 1rem;
-  border-radius: 10px;
+  border-radius: 11px;
   border: 1px solid transparent;
-  font-size: 0.9rem;
+  font-size: 0.88rem;
   font-weight: 600;
 }
 
@@ -599,34 +1029,21 @@ onBeforeUnmount(() => {
   border-color: var(--warning);
 }
 
-.layout {
-  display: grid;
-  grid-template-columns: minmax(300px, 370px) minmax(0, 1fr);
-  gap: 1.25rem;
-  align-items: start;
-}
-
-.card {
-  display: flex;
-  flex-direction: column;
-  gap: 0.9rem;
-  padding: 1.25rem;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background: var(--surface);
-  box-shadow: var(--shadow);
-}
-
-.card-hint {
-  font-size: 0.85rem;
-}
-
-.list-header {
+.list-header,
+.suggestions-header {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 0.75rem;
+}
+
+.header-tools,
+.suggestions-actions,
+.movement-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
 }
 
 .count {
@@ -648,106 +1065,105 @@ onBeforeUnmount(() => {
 }
 
 .filters .field {
-  flex: 1 1 190px;
+  flex: 1 1 180px;
 }
 
-.filters .btn {
-  margin-bottom: 1px;
+.restock-summary {
+  padding: 0.6rem 0.85rem;
+  border-radius: 10px;
+  background: var(--accent-bg);
+  border: 1px solid var(--accent-border);
+  font-size: 0.86rem;
+  color: var(--text-h);
 }
 
-.suggestions-header {
+.suggestions-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 0.8rem;
+}
+
+.suggestion {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.85rem 0.95rem;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-alt);
+}
+
+.suggestion-head {
+  display: flex;
   justify-content: space-between;
-  gap: 0.85rem;
+  align-items: flex-start;
+  gap: 0.5rem;
 }
 
-.suggestions-header > div:first-child {
-  flex: 1 1 320px;
-  min-width: 0;
+.suggestion-name {
+  font-weight: 700;
+  font-size: 0.92rem;
+  color: var(--text-h);
 }
 
-.suggestions-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.45rem;
+.suggestion-qty {
+  padding: 0.14rem 0.55rem;
+  border-radius: 999px;
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-size: 0.76rem;
+  font-weight: 700;
+  white-space: nowrap;
 }
 
-.suggestions-actions .btn {
-  box-shadow: 0 8px 18px -16px rgba(45, 24, 10, 0.5);
+.suggestion-detail {
+  font-size: 0.76rem;
+}
+
+.suggestion-text {
+  font-size: 0.84rem;
+  color: var(--text-h);
 }
 
 .suggestion-apply {
-  align-self: stretch;
-  margin-top: 0.3rem;
+  margin-top: auto;
   border: 1px solid var(--accent-border);
   background: transparent;
   color: var(--accent);
-  font-size: 0.78rem;
-  font-weight: 600;
-  transition:
-    background-color 0.15s ease,
-    border-color 0.15s ease,
-    transform 0.15s ease;
 }
 
-.suggestion-apply:hover:not(:disabled) {
+.suggestion-apply:hover {
   background: var(--accent-bg);
-  color: var(--accent);
 }
 
-.suggestion-apply:active:not(:disabled) {
-  transform: translateY(1px);
-}
-
-.historial-card {
-  gap: 0.85rem;
+.suggestions-source {
+  font-size: 0.75rem;
 }
 
 .movements-list {
   list-style: none;
   margin: 0;
-  padding: 0.1rem 0.15rem 0.1rem 0;
+  padding: 0;
   display: flex;
   flex-direction: column;
   gap: 0.45rem;
-  max-height: 300px;
+  max-height: 360px;
   overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border) transparent;
-}
-
-.movements-list::-webkit-scrollbar {
-  width: 8px;
-}
-
-.movements-list::-webkit-scrollbar-thumb {
-  border: 2px solid transparent;
-  border-radius: 999px;
-  background: var(--border);
-  background-clip: padding-box;
 }
 
 .movement {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto auto;
   align-items: center;
-  gap: 0.45rem 0.75rem;
-  padding: 0.55rem 0.75rem;
+  gap: 0.5rem 0.75rem;
+  padding: 0.58rem 0.75rem;
   border: 1px solid var(--border);
   border-radius: 11px;
   background: var(--surface-alt);
   font-size: 0.82rem;
-  transition:
-    border-color 0.15s ease,
-    background-color 0.15s ease;
-}
-
-.movement:hover {
-  border-color: var(--accent-border);
-  background: var(--accent-bg);
 }
 
 .movement-type {
@@ -755,9 +1171,7 @@ onBeforeUnmount(() => {
   border-radius: 999px;
   font-size: 0.68rem;
   font-weight: 700;
-  letter-spacing: 0.04em;
   text-transform: uppercase;
-  white-space: nowrap;
 }
 
 .movement-type--entrada {
@@ -776,181 +1190,82 @@ onBeforeUnmount(() => {
 }
 
 .movement-name {
-  min-width: 0;
-  color: var(--text-h);
   font-weight: 600;
-  overflow-wrap: anywhere;
+  color: var(--text-h);
 }
 
 .movement-qty {
-  padding: 0.1rem 0.42rem;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--surface);
   font-weight: 700;
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-.movement-stock {
-  color: var(--text);
-  font-size: 0.78rem;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
+.movement-stock,
 .movement-date {
-  justify-self: end;
-  color: var(--text);
-  font-size: 0.74rem;
+  font-size: 0.76rem;
   white-space: nowrap;
 }
 
-.suggestions-list {
+.mini-alerts {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 0.75rem;
-}
-
-.suggestion {
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
-  padding: 0.8rem 0.95rem;
+  gap: 0.55rem;
+}
+
+.mini-alert-item {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.5rem;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface-alt);
-  transition:
-    border-color 0.15s ease,
-    box-shadow 0.15s ease;
 }
 
-.suggestion:hover {
-  border-color: var(--accent-border);
-  box-shadow: 0 12px 24px -22px rgba(45, 24, 10, 0.55);
+.mini-alert-item img {
+  width: 42px;
+  height: 42px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
 }
 
-.suggestion-head {
+.mini-alert-info {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.5rem;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
 }
 
-.suggestion-name {
-  font-size: 0.92rem;
-  font-weight: 600;
+.mini-alert-info strong {
+  font-size: 0.82rem;
   color: var(--text-h);
-}
-
-.suggestion-qty {
-  flex: 0 0 auto;
-  padding: 0.15rem 0.55rem;
-  border-radius: 999px;
-  background: var(--accent-bg);
-  color: var(--accent);
-  font-size: 0.78rem;
-  font-weight: 700;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.suggestion-detail {
-  font-size: 0.78rem;
+.mini-alert-info span {
+  font-size: 0.72rem;
+  color: var(--warning);
 }
 
-.suggestion-text {
-  font-size: 0.85rem;
-  color: var(--text-h);
-}
-
-.suggestions-source {
-  font-size: 0.75rem;
-  color: var(--text);
-}
-
-@media (max-width: 900px) {
-  .layout {
+@media (max-width: 960px) {
+  .vitrina-layout,
+  .layout,
+  .ai-layout {
     grid-template-columns: 1fr;
   }
 }
 
-@media (max-width: 760px) {
-  .header-side {
-    align-items: stretch;
-    width: 100%;
-  }
-
+@media (max-width: 640px) {
   .movement {
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: auto 1fr;
   }
-
-  .movement-stock {
-    grid-column: 2;
-  }
-
-  .movement-date {
-    grid-column: 3;
-    grid-row: 2;
-    justify-self: end;
-  }
-}
-
-@media (max-width: 560px) {
-  .app-shell {
-    padding: 1.25rem 0.85rem 2rem;
-  }
-
-  .stats {
-    width: 100%;
-    justify-content: space-between;
-    gap: 0.75rem;
-  }
-
-  .suggestions-actions {
-    width: 100%;
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .suggestions-actions .btn {
-    width: 100%;
-  }
-
-  .movement {
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: 0.4rem 0.55rem;
-  }
-
-  .movement-qty {
-    grid-column: 1;
-    grid-row: 2;
-    justify-self: start;
-  }
-
-  .movement-stock {
-    grid-column: 2;
-    grid-row: 2;
-  }
-
-  .movement-date {
-    grid-column: 1 / -1;
-    grid-row: 3;
-    justify-self: start;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .movement,
-  .suggestion,
-  .suggestion-apply {
-    transition: none;
-  }
-
-  .suggestion-apply:active:not(:disabled) {
-    transform: none;
+  .hero-overlay {
+    padding: 1.25rem;
   }
 }
 </style>

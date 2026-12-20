@@ -5,12 +5,38 @@ const MOVEMENTS_STORAGE_KEY = 'aroma-camba:movimientos'
 const MAX_MOVEMENTS = 300
 const TIPOS_MOVIMIENTO = ['entrada', 'salida', 'reposicion']
 
+const IMAGENES_PRESET = [
+  { label: 'Cuñapé horneado', url: '/images/prod-cunape.jpg' },
+  { label: 'Sonso y empanada', url: '/images/prod-horneados.jpg' },
+  { label: 'Café de origen', url: '/images/prod-cafe.jpg' },
+  { label: 'Bebidas y torta', url: '/images/prod-bebidas.jpg' },
+]
+
+function imagenPorDefecto(categoria = '', nombre = '') {
+  const texto = `${categoria} ${nombre}`.toLowerCase()
+  if (texto.includes('cuñap') || texto.includes('cunap')) return '/images/prod-cunape.jpg'
+  if (texto.includes('café') || texto.includes('cafe')) return '/images/prod-cafe.jpg'
+  if (
+    texto.includes('bebida') ||
+    texto.includes('mocochinchi') ||
+    texto.includes('somó') ||
+    texto.includes('somo') ||
+    texto.includes('torta') ||
+    texto.includes('reposter')
+  ) {
+    return '/images/prod-bebidas.jpg'
+  }
+  return '/images/prod-horneados.jpg'
+}
+
 const seedProducts = [
   {
     id: 'prod-cunape',
     nombre: 'Cuñapé artesanal horneado',
     categoria: 'Horneados típicos',
     marca: 'Horno Don Jacinto',
+    descripcion: 'Queso criollo y almidón de yuca recién salido del horno de barro.',
+    imagen: '/images/prod-cunape.jpg',
     precio: 5,
     stock: 6,
     stockMinimo: 12,
@@ -21,6 +47,8 @@ const seedProducts = [
     nombre: 'Sonso de yuca con queso criollo',
     categoria: 'Horneados típicos',
     marca: 'Horno Don Jacinto',
+    descripcion: 'Puré de yuca dorada a la plancha con abundante queso chaqueño.',
+    imagen: '/images/prod-horneados.jpg',
     precio: 12,
     stock: 18,
     stockMinimo: 8,
@@ -31,6 +59,8 @@ const seedProducts = [
     nombre: 'Empanada de arroz cruceña',
     categoria: 'Horneados típicos',
     marca: 'Tradición Oriental',
+    descripcion: 'Horneada en hoja de plátano con relleno tibio de queso fresco.',
+    imagen: '/images/prod-horneados.jpg',
     precio: 8,
     stock: 3,
     stockMinimo: 10,
@@ -41,6 +71,8 @@ const seedProducts = [
     nombre: 'Café Samaipata en grano 500 g',
     categoria: 'Cafés de origen',
     marca: 'Finca Altura Cruceña',
+    descripcion: 'Tueste medio de los valles cruceños con notas dulces de cacao.',
+    imagen: '/images/prod-cafe.jpg',
     precio: 85,
     stock: 2,
     stockMinimo: 4,
@@ -51,6 +83,8 @@ const seedProducts = [
     nombre: 'Café Yungueño molido 250 g',
     categoria: 'Cafés de origen',
     marca: 'Tostadores del Oriente',
+    descripcion: 'Molienda fina lista para cafetera italiana o filtrado tradicional.',
+    imagen: '/images/prod-cafe.jpg',
     precio: 45,
     stock: 11,
     stockMinimo: 5,
@@ -61,6 +95,8 @@ const seedProducts = [
     nombre: 'Mocochinchi artesanal 500 ml',
     categoria: 'Bebidas locales',
     marca: 'Sabores del Piray',
+    descripcion: 'Durazno deshidratado cocido lentamente con canela y clavo de olor.',
+    imagen: '/images/prod-bebidas.jpg',
     precio: 10,
     stock: 0,
     stockMinimo: 6,
@@ -71,6 +107,8 @@ const seedProducts = [
     nombre: 'Somó cruceño tradicional 500 ml',
     categoria: 'Bebidas locales',
     marca: 'Sabores del Piray',
+    descripcion: 'Bebida refrescante de maíz pelado bien frío para el calor cruceño.',
+    imagen: '/images/prod-bebidas.jpg',
     precio: 10,
     stock: 14,
     stockMinimo: 6,
@@ -81,12 +119,16 @@ const seedProducts = [
     nombre: 'Torta de achachairú (porción)',
     categoria: 'Repostería regional',
     marca: 'Pastelería Tajibo',
+    descripcion: 'Bizcocho esponjoso glaseado con reducción fresca de achachairú.',
+    imagen: '/images/prod-bebidas.jpg',
     precio: 22,
     stock: 4,
     stockMinimo: 5,
     stockObjetivo: 12,
   },
 ]
+
+const seedById = new Map(seedProducts.map((item) => [item.id, item]))
 
 function createId() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -102,6 +144,10 @@ function normalizarEnteroNoNegativo(value, fallback) {
 }
 
 function normalizeProduct(entry = {}) {
+  const id = typeof entry.id === 'string' && entry.id ? entry.id : createId()
+  const seed = seedById.get(id)
+  const nombre = String(entry.nombre ?? '').trim()
+  const categoria = String(entry.categoria ?? '').trim()
   const precio = Number(entry.precio)
   const stock = Number(entry.stock)
   const stockNormalizado = Number.isFinite(stock) && stock > 0 ? Math.trunc(stock) : 0
@@ -110,12 +156,17 @@ function normalizeProduct(entry = {}) {
     normalizarEnteroNoNegativo(entry.stockObjetivo, Math.max(stockMinimo, stockNormalizado)),
     stockMinimo,
   )
+  const imagen =
+    String(entry.imagen ?? '').trim() || seed?.imagen || imagenPorDefecto(categoria, nombre)
+  const descripcion = String(entry.descripcion ?? '').trim() || seed?.descripcion || ''
 
   return {
-    id: typeof entry.id === 'string' && entry.id ? entry.id : createId(),
-    nombre: String(entry.nombre ?? '').trim(),
-    categoria: String(entry.categoria ?? '').trim(),
+    id,
+    nombre,
+    categoria,
     marca: String(entry.marca ?? '').trim(),
+    descripcion,
+    imagen,
     precio: Number.isFinite(precio) && precio >= 0 ? precio : 0,
     stock: stockNormalizado,
     stockMinimo,
@@ -163,6 +214,7 @@ function normalizeMovement(entry) {
   if (cantidad <= 0) return null
 
   const fecha = typeof entry.fecha === 'string' ? entry.fecha : new Date().toISOString()
+  const monto = Number(entry.monto)
 
   return {
     id: typeof entry.id === 'string' && entry.id ? entry.id : createId(),
@@ -170,6 +222,7 @@ function normalizeMovement(entry) {
     productoNombre: String(entry.productoNombre ?? 'Producto').trim() || 'Producto',
     tipo,
     cantidad,
+    monto: Number.isFinite(monto) && monto >= 0 ? monto : 0,
     stockAnterior: normalizarEnteroNoNegativo(entry.stockAnterior, 0),
     stockNuevo: normalizarEnteroNoNegativo(entry.stockNuevo, 0),
     fecha,
@@ -222,12 +275,14 @@ watch(
 )
 
 function registrarMovimiento({ producto, tipo, cantidad, stockAnterior, stockNuevo }) {
+  const monto = tipo === 'salida' ? Number((cantidad * (producto.precio || 0)).toFixed(2)) : 0
   const movimiento = {
     id: createId(),
     productoId: producto.id,
     productoNombre: producto.nombre,
     tipo,
     cantidad,
+    monto,
     stockAnterior,
     stockNuevo,
     fecha: new Date().toISOString(),
@@ -296,6 +351,33 @@ function registrarSalida(id, cantidad = 1) {
   return ajustarStock(id, -unidades, 'salida')
 }
 
+function registrarVentaPedido(items) {
+  const procesados = []
+  let totalBs = 0
+  let totalUnidades = 0
+
+  for (const item of items) {
+    const qty = Math.max(1, Math.trunc(Number(item.cantidad) || 0))
+    const current = products.value.find((p) => p.id === item.id)
+    if (!current || current.stock <= 0) continue
+
+    const vendidas = Math.min(current.stock, qty)
+    const res = ajustarStock(current.id, -vendidas, 'salida')
+    if (res) {
+      totalUnidades += res.cantidad
+      totalBs += res.cantidad * current.precio
+      procesados.push({
+        id: current.id,
+        nombre: current.nombre,
+        cantidad: res.cantidad,
+        subtotal: res.cantidad * current.precio,
+      })
+    }
+  }
+
+  return { procesados, totalUnidades, totalBs: Number(totalBs.toFixed(2)) }
+}
+
 function reponerProducto(id) {
   const current = products.value.find((product) => product.id === id)
   if (!current) return null
@@ -350,6 +432,7 @@ function reponerTodo() {
       productoNombre: current.nombre,
       tipo: 'reposicion',
       cantidad,
+      monto: 0,
       stockAnterior: current.stock,
       stockNuevo: stockObjetivo,
       fecha: ahora,
@@ -372,14 +455,61 @@ function reponerTodo() {
   }
 }
 
+function restablecerCatalogo() {
+  products.value = cloneSeedProducts()
+  movimientos.value = []
+}
+
+function exportarCSV() {
+  const encabezado = [
+    'Nombre',
+    'Categoria',
+    'Productor',
+    'Precio_Bs',
+    'Stock',
+    'Stock_Minimo',
+    'Stock_Objetivo',
+    'Valor_Total_Bs',
+  ]
+  const escapar = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`
+  const filas = products.value.map((p) =>
+    [
+      p.nombre,
+      p.categoria,
+      p.marca,
+      p.precio.toFixed(2),
+      p.stock,
+      p.stockMinimo,
+      p.stockObjetivo,
+      (p.precio * p.stock).toFixed(2),
+    ]
+      .map(escapar)
+      .join(','),
+  )
+
+  const contenido = '\uFEFF' + [encabezado.join(','), ...filas].join('\n')
+  const blob = new Blob([contenido], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `aroma-camba-inventario-${new Date().toISOString().slice(0, 10)}.csv`
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
 export {
+  IMAGENES_PRESET,
   addProduct,
+  exportarCSV,
+  imagenPorDefecto,
   movimientos,
   products,
   registrarEntrada,
   registrarSalida,
+  registrarVentaPedido,
   removeProduct,
   reponerProducto,
   reponerTodo,
+  restablecerCatalogo,
   updateProduct,
 }

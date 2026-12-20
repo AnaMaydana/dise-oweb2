@@ -35,7 +35,7 @@ function stockLabel(product) {
   <div v-else class="table-wrapper">
     <table>
       <caption class="sr-only">
-        Catálogo e inventario de Aroma Camba
+        Listado administrativo de productos de Aroma Camba
       </caption>
       <thead>
         <tr>
@@ -49,8 +49,13 @@ function stockLabel(product) {
       <tbody>
         <tr v-for="product in products" :key="product.id">
           <td>
-            <span class="nombre">{{ product.nombre }}</span>
-            <span class="marca">{{ product.marca || 'Producción propia' }}</span>
+            <div class="prod-cell">
+              <img :src="product.imagen" :alt="product.nombre" class="thumb" />
+              <div>
+                <span class="nombre">{{ product.nombre }}</span>
+                <span class="marca">{{ product.marca || 'Producción propia' }}</span>
+              </div>
+            </div>
           </td>
           <td>{{ product.categoria }}</td>
           <td class="num">{{ formatPrice(product.precio) }}</td>
@@ -62,32 +67,26 @@ function stockLabel(product) {
             <span class="reorder">
               mín. {{ product.stockMinimo }} · obj. {{ product.stockObjetivo }}
             </span>
-            <div
-              class="quick-controls"
-              role="group"
-              :aria-label="`Ajuste rápido de stock de ${product.nombre}`"
-            >
-              <button
-                type="button"
-                class="btn btn--ghost btn--sm quick-btn"
-                :disabled="product.stock <= 0"
-                title="Registrar salida de 1 unidad por venta"
-                @click="emit('salida', product)"
-              >
-                −1 venta
-              </button>
-              <button
-                type="button"
-                class="btn btn--ghost btn--sm quick-btn"
-                title="Registrar entrada de 1 unidad por producción o compra"
-                @click="emit('entrada', product)"
-              >
-                +1 entrada
-              </button>
-            </div>
           </td>
           <td>
             <div class="actions">
+              <button
+                type="button"
+                class="btn btn--ghost btn--sm"
+                :disabled="product.stock <= 0"
+                title="Registrar salida (-1 venta)"
+                @click="emit('salida', product)"
+              >
+                −1
+              </button>
+              <button
+                type="button"
+                class="btn btn--ghost btn--sm"
+                title="Registrar entrada (+1 producción)"
+                @click="emit('entrada', product)"
+              >
+                +1
+              </button>
               <button type="button" class="btn btn--ghost btn--sm" @click="emit('edit', product)">
                 Editar
               </button>
@@ -125,14 +124,14 @@ function stockLabel(product) {
 table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.9rem;
+  font-size: 0.88rem;
 }
 
 th {
-  padding: 0.65rem 0.85rem;
+  padding: 0.65rem 0.75rem;
   text-align: left;
-  font-size: 0.72rem;
-  font-weight: 600;
+  font-size: 0.7rem;
+  font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--text);
@@ -142,7 +141,7 @@ th {
 }
 
 td {
-  padding: 0.7rem 0.85rem;
+  padding: 0.65rem 0.75rem;
   border-bottom: 1px solid var(--border);
   vertical-align: middle;
 }
@@ -153,6 +152,21 @@ tbody tr:last-child td {
 
 tbody tr:hover {
   background: var(--accent-bg);
+}
+
+.prod-cell {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.thumb {
+  width: 42px;
+  height: 42px;
+  border-radius: 9px;
+  object-fit: cover;
+  border: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
 .num {
@@ -173,31 +187,29 @@ tbody tr:hover {
 
 .marca {
   display: block;
-  font-size: 0.78rem;
+  font-size: 0.75rem;
   color: var(--text);
 }
 
 .stock {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.35rem;
 }
 
 .reorder {
   display: block;
-  margin-top: 0.15rem;
-  font-size: 0.72rem;
+  margin-top: 0.12rem;
+  font-size: 0.7rem;
   color: var(--text);
-  white-space: nowrap;
 }
 
 .badge {
   display: inline-block;
-  padding: 0.1rem 0.45rem;
+  padding: 0.08rem 0.42rem;
   border-radius: 999px;
-  font-size: 0.7rem;
+  font-size: 0.68rem;
   font-weight: 600;
-  white-space: nowrap;
 }
 
 .badge--ok {
@@ -218,19 +230,7 @@ tbody tr:hover {
 .actions {
   display: flex;
   justify-content: flex-end;
-  gap: 0.35rem;
-}
-
-.quick-controls {
-  display: flex;
+  gap: 0.25rem;
   flex-wrap: wrap;
-  gap: 0.3rem;
-  margin-top: 0.4rem;
-}
-
-.quick-btn {
-  padding: 0.2rem 0.45rem;
-  font-size: 0.72rem;
-  white-space: nowrap;
 }
 </style>
