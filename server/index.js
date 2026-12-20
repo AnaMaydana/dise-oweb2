@@ -123,22 +123,34 @@ function sanitizarHistorial(historial) {
 }
 
 /**
- * Tabla ultra-compacta del inventario para minimizar tokens y acelerar CPU.
+ * Contexto pre-clasificado en español claro para máxima precisión y velocidad en modelos 1.5B.
  */
 function construirContextoCompacto(productos) {
-  if (productos.length === 0) return 'Inventario vacío.'
+  if (productos.length === 0) return 'Inventario vacío (0 productos).'
 
   const totalU = productos.reduce((acc, p) => acc + p.stock, 0)
   const valorBs = productos.reduce((acc, p) => acc + p.precio * p.stock, 0)
-  const filas = productos.map((p) => {
-    const falta = p.stock <= p.stockMinimo ? Math.max(0, p.stockObjetivo - p.stock) : 0
-    return `${p.nombre}|Bs.${p.precio}|stock:${p.stock}|min:${p.stockMinimo}|obj:${p.stockObjetivo}${falta > 0 ? `|REPONER:${falta}` : ''}`
-  })
+
+  const agotados = productos.filter((p) => p.stock === 0)
+  const bajoMinimo = productos.filter((p) => p.stock > 0 && p.stock <= p.stockMinimo)
+  const optimos = productos.filter((p) => p.stock > p.stockMinimo)
+
+  const fmt = (p) => {
+    const falta = Math.max(0, p.stockObjetivo - p.stock)
+    return `${p.nombre} (precio Bs.${p.precio}, stock ${p.stock} u., mín ${p.stockMinimo}, obj ${p.stockObjetivo}${p.stock <= p.stockMinimo ? `, reponer ${falta} u.` : ''})`
+  }
 
   return [
-    `TOTALES: ${productos.length} items, ${totalU} unidades, valor Bs.${valorBs.toFixed(2)}.`,
-    'INVENTARIO:',
-    ...filas,
+    `RESUMEN: ${productos.length} productos, ${totalU} unidades en total, valor total Bs.${valorBs.toFixed(2)}.`,
+    agotados.length
+      ? `AGOTADOS (stock 0): ${agotados.map(fmt).join('; ')}.`
+      : 'AGOTADOS (stock 0): ninguno.',
+    bajoMinimo.length
+      ? `BAJO STOCK MÍNIMO (requieren reposición): ${bajoMinimo.map(fmt).join('; ')}.`
+      : 'BAJO STOCK MÍNIMO: ninguno.',
+    optimos.length
+      ? `STOCK ÓPTIMO: ${optimos.map(fmt).join('; ')}.`
+      : 'STOCK ÓPTIMO: ninguno.',
   ].join('\n')
 }
 
