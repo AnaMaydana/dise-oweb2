@@ -24,6 +24,7 @@ import { solicitarRecomendaciones } from './services/recomendaciones'
 import { formatDateTime, formatPrice } from './utils/format'
 
 const activeTab = ref('panel')
+const chatDrawerOpen = ref(false)
 const search = ref('')
 const categoriaFiltro = ref('')
 const filtroMovimiento = ref('todos')
@@ -113,6 +114,11 @@ function notify(message, type = 'success') {
   notificationTimer = setTimeout(() => {
     notification.value = null
   }, 4200)
+}
+
+function abrirChatbotCompleto() {
+  chatDrawerOpen.value = false
+  activeTab.value = 'asistente'
 }
 
 function handleSubmit(data) {
@@ -239,8 +245,17 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="app-shell">
-    <!-- Cabecera editorial del Sistema de Inventario -->
+  <!-- VISTA CHATBOT EN PÁGINA COMPLETA -->
+  <div v-if="activeTab === 'asistente'" class="chatbot-page">
+    <AsistenteIA
+      mode="full"
+      :productos="products"
+      @volver="activeTab = 'panel'"
+    />
+  </div>
+
+  <!-- VISTA PRINCIPAL DEL SISTEMA DE INVENTARIO -->
+  <div v-else class="app-shell">
     <header class="hero-banner">
       <div class="hero-overlay">
         <div class="hero-top">
@@ -249,15 +264,18 @@ onBeforeUnmount(() => {
             <h1>Aroma Camba — Almacén e Inventario</h1>
             <p class="hero-subtitle">
               Control visual de existencias, registro automático de entradas y salidas (Kardex) y
-              asistente de reposición con inteligencia artificial local en Ollama.
+              asistente de inventario con inteligencia artificial local en Ollama.
             </p>
             <div class="hero-badges">
               <span class="model-chip">
                 <span class="chip-dot" aria-hidden="true"></span>
                 Modelo IA: <strong>{{ MODELO_IA }}</strong>
               </span>
-              <button type="button" class="btn btn--hero" @click="handleSuggest">
-                Plan de reposición IA ({{ productosCriticos.length }})
+              <button type="button" class="btn btn--hero" @click="abrirChatbotCompleto">
+                Abrir Chatbot IA
+              </button>
+              <button type="button" class="btn btn--hero-ghost" @click="chatDrawerOpen = true">
+                Chat lateral
               </button>
             </div>
           </div>
@@ -292,7 +310,6 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <!-- Navegación por pestañas del inventario -->
     <nav class="tabs-bar" aria-label="Módulos del sistema de inventario">
       <button
         type="button"
@@ -322,13 +339,8 @@ onBeforeUnmount(() => {
           {{ productosCriticos.length }}
         </span>
       </button>
-      <button
-        type="button"
-        class="tab-btn"
-        :class="{ 'tab-btn--active': activeTab === 'asistente' }"
-        @click="activeTab = 'asistente'"
-      >
-        Asistente IA Local
+      <button type="button" class="tab-btn tab-btn--ai" @click="abrirChatbotCompleto">
+        Chatbot IA (Página completa)
       </button>
     </nav>
 
@@ -342,7 +354,7 @@ onBeforeUnmount(() => {
       {{ notification.message }}
     </p>
 
-    <!-- TAB 1: PANEL VISUAL DE INVENTARIO + CONTROL DE ALMACÉN -->
+    <!-- TAB 1: PANEL VISUAL DE INVENTARIO -->
     <section v-if="activeTab === 'panel'" class="panel-layout">
       <div class="panel-main">
         <div class="card toolbar-card">
@@ -467,7 +479,7 @@ onBeforeUnmount(() => {
     </section>
 
     <!-- TAB 3: REPOSICIÓN IA Y KARDEX -->
-    <section v-else-if="activeTab === 'reposicion'" class="stack-section">
+    <section v-else class="stack-section">
       <section class="card suggestions-card" aria-labelledby="suggestions-title" aria-live="polite">
         <div class="suggestions-header">
           <div>
@@ -591,47 +603,45 @@ onBeforeUnmount(() => {
       </section>
     </section>
 
-    <!-- TAB 4: ASISTENTE IA LOCAL -->
-    <section v-else class="ai-layout">
-      <AsistenteIA :productos="products" />
+    <!-- Botón flotante para abrir el Chatbot en panel lateral -->
+    <button
+      v-if="!chatDrawerOpen"
+      type="button"
+      class="chat-fab"
+      aria-label="Abrir Chatbot IA lateral"
+      @click="chatDrawerOpen = true"
+    >
+      <span class="fab-dot" aria-hidden="true"></span>
+      Chatbot IA
+    </button>
 
-      <aside class="card ai-side">
-        <h2>Alertas activas en contexto</h2>
-        <p class="card-hint">
-          El asistente <strong>{{ MODELO_IA }}</strong> consulta estos niveles de inventario en
-          tiempo real antes de responder.
-        </p>
-
-        <p v-if="productosCriticos.length === 0" class="card-hint">
-          Todos los ítems tienen stock saludable.
-        </p>
-        <ul v-else class="mini-alerts">
-          <li v-for="prod in productosCriticos" :key="prod.id" class="mini-alert-item">
-            <img :src="prod.imagen" :alt="prod.nombre" />
-            <div class="mini-alert-info">
-              <strong>{{ prod.nombre }}</strong>
-              <span>Stock {{ prod.stock }} / mín. {{ prod.stockMinimo }}</span>
-            </div>
-            <button
-              type="button"
-              class="btn btn--ghost btn--sm"
-              @click="handleAplicarReposicion(prod)"
-            >
-              Reponer
-            </button>
-          </li>
-        </ul>
-      </aside>
-    </section>
+    <!-- Panel lateral deslizable del Chatbot -->
+    <div v-if="chatDrawerOpen" class="drawer-backdrop" @click.self="chatDrawerOpen = false">
+      <div class="drawer-panel">
+        <AsistenteIA
+          mode="drawer"
+          :productos="products"
+          @cerrar="chatDrawerOpen = false"
+          @expandir="abrirChatbotCompleto"
+        />
+      </div>
+    </div>
   </div>
 </template>
 
 <style scoped>
+.chatbot-page {
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 1.25rem;
+}
+
 .app-shell {
   width: 100%;
   max-width: 1220px;
   margin: 0 auto;
-  padding: 1.25rem 1.25rem 3rem;
+  padding: 1.25rem 1.25rem 4.5rem;
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
@@ -693,7 +703,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.65rem;
+  gap: 0.6rem;
   margin-top: 0.35rem;
 }
 
@@ -725,6 +735,17 @@ onBeforeUnmount(() => {
 
 .btn--hero:hover {
   background: #fbbf24;
+}
+
+.btn--hero-ghost {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  font-size: 0.84rem;
+}
+
+.btn--hero-ghost:hover {
+  background: rgba(255, 255, 255, 0.22);
 }
 
 .kpi-strip {
@@ -806,6 +827,18 @@ onBeforeUnmount(() => {
 .tab-btn--active:hover {
   background: var(--accent-strong);
   color: var(--accent-contrast);
+}
+
+.tab-btn--ai {
+  margin-left: auto;
+  border-color: var(--leaf);
+  background: var(--leaf-bg);
+  color: var(--leaf);
+}
+
+.tab-btn--ai:hover {
+  background: var(--leaf);
+  color: #ffffff;
 }
 
 .tab-pill {
@@ -905,13 +938,6 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
-}
-
-.ai-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 330px;
-  gap: 1.25rem;
-  align-items: start;
 }
 
 .card {
@@ -1131,58 +1157,64 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-.mini-alerts {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.55rem;
-}
-
-.mini-alert-item {
-  display: flex;
+/* Botón flotante y panel lateral del Chatbot */
+.chat-fab {
+  position: fixed;
+  right: 1.4rem;
+  bottom: 1.4rem;
+  z-index: 40;
+  display: inline-flex;
   align-items: center;
-  gap: 0.6rem;
-  padding: 0.5rem;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--surface-alt);
+  gap: 0.55rem;
+  padding: 0.8rem 1.2rem;
+  border: none;
+  border-radius: 999px;
+  background: linear-gradient(135deg, var(--accent), var(--leaf));
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 0.92rem;
+  cursor: pointer;
+  box-shadow: 0 14px 32px -10px rgba(32, 16, 6, 0.55);
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
 }
 
-.mini-alert-item img {
-  width: 42px;
-  height: 42px;
-  border-radius: 8px;
-  object-fit: cover;
-  flex-shrink: 0;
+.chat-fab:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 18px 36px -10px rgba(32, 16, 6, 0.65);
 }
 
-.mini-alert-info {
+.fab-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: #4ade80;
+}
+
+.drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(18, 10, 5, 0.45);
+  backdrop-filter: blur(2px);
   display: flex;
-  flex-direction: column;
-  min-width: 0;
-  flex: 1;
+  justify-content: flex-end;
 }
 
-.mini-alert-info strong {
-  font-size: 0.82rem;
-  color: var(--text-h);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.mini-alert-info span {
-  font-size: 0.72rem;
-  color: var(--warning);
+.drawer-panel {
+  width: min(460px, 100vw);
+  height: 100vh;
+  background: var(--surface);
+  box-shadow: -18px 0 42px -18px rgba(0, 0, 0, 0.5);
 }
 
 @media (max-width: 960px) {
   .panel-layout,
-  .layout,
-  .ai-layout {
+  .layout {
     grid-template-columns: 1fr;
+  }
+
+  .tab-btn--ai {
+    margin-left: 0;
   }
 }
 
@@ -1192,6 +1224,9 @@ onBeforeUnmount(() => {
   }
   .hero-overlay {
     padding: 1.25rem;
+  }
+  .chatbot-page {
+    padding: 0.5rem;
   }
 }
 </style>

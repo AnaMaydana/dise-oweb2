@@ -1,32 +1,49 @@
 <script setup>
 import { nextTick, ref, watch } from 'vue'
-import { MODELO_IA, consultarAsistente } from '../services/asistente'
+import {
+  cargando,
+  detenerRespuesta,
+  enviarMensaje,
+  error,
+  limpiarChat,
+  mensajes,
+} from '../composables/useChat'
+import { MODELO_IA } from '../services/asistente'
 
 const props = defineProps({
   productos: {
     type: Array,
     default: () => [],
   },
+  mode: {
+    type: String,
+    default: 'full', // 'full' | 'drawer'
+  },
 })
 
-const preguntasRapidas = [
-  '¿Qué productos necesitan reposición urgente?',
-  '¿Cuál es el valor total del inventario en Bs.?',
-  '¿Qué ítems tienen mayor excedente de stock en almacén?',
+const emit = defineEmits(['volver', 'cerrar', 'expandir'])
+
+const sugerenciasIniciales = [
+  {
+    titulo: 'Reposición urgente',
+    texto: '¿Qué productos necesitan reposición urgente y cuántas unidades faltan?',
+  },
+  {
+    titulo: 'Valor del inventario',
+    texto: '¿Cuál es el valor total del inventario actual en Bs.?',
+  },
+  {
+    titulo: 'Productos agotados',
+    texto: '¿Qué ítems están agotados o más críticos en almacén?',
+  },
+  {
+    titulo: 'Resumen por categoría',
+    texto: 'Haz un resumen breve del inventario actual de Aroma Camba.',
+  },
 ]
 
-const mensajes = ref([])
 const entrada = ref('')
-const cargando = ref(false)
-const error = ref('')
 const chatBody = ref(null)
-
-function createId() {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID()
-  }
-  return `msg-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
-}
 
 async function desplazarAlFinal() {
   await nextTick()
@@ -36,91 +53,30 @@ async function desplazarAlFinal() {
 }
 
 async function enviar(texto) {
-  const mensaje = String(texto ?? entrada.value).trim()
-  if (!mensaje || cargando.value) return
-
-  const historial = mensajes.value
-    .filter((item) => item.contenido && !item.transmitiendo)
-    .slice(-6)
-    .map((item) => ({
-      role: item.rol === 'usuario' ? 'user' : 'assistant',
-      content: item.contenido,
-    }))
-
-  const mensajeUsuario = {
-    id: createId(),
-    rol: 'usuario',
-    contenido: mensaje,
-  }
-
-  const mensajeAsistenteId = createId()
-  const inicio = performance.now()
-
-  mensajes.value = [
-    ...mensajes.value,
-    mensajeUsuario,
-    {
-      id: mensajeAsistenteId,
-      rol: 'asistente',
-      contenido: '',
-      modelo: MODELO_IA,
-      transmitiendo: true,
-      duracionSeg: null,
-    },
-  ]
+  const contenido = String(texto ?? entrada.value).trim()
+  if (!contenido || cargando.value) return
 
   entrada.value = ''
-  error.value = ''
-  cargando.value = true
+  const ok = await enviarMensaje(contenido, props.productos)
+  if (!ok) {
+    entrada.value = contenido
+  }
   desplazarAlFinal()
+}
 
-  try {
-    const data = await consultarAsistente({
-      mensaje,
-      historial,
-      productos: props.productos,
-      onToken: (_delta, acumulado, modeloActual) => {
-        const idx = mensajes.value.findIndex((m) => m.id === mensajeAsistenteId)
-        if (idx !== -1) {
-          mensajes.value[idx] = {
-            ...mensajes.value[idx],
-            contenido: acumulado,
-            modelo: modeloActual || MODELO_IA,
-          }
-          desplazarAlFinal()
-        }
-      },
-    })
-
-    const duracion = ((performance.now() - inicio) / 1000).toFixed(1)
-    const idx = mensajes.value.findIndex((m) => m.id === mensajeAsistenteId)
-    if (idx !== -1) {
-      mensajes.value[idx] = {
-        ...mensajes.value[idx],
-        contenido: data.respuesta,
-        modelo: data.modelo || MODELO_IA,
-        transmitiendo: false,
-        duracionSeg: duracion,
-      }
-    }
-    desplazarAlFinal()
-  } catch (err) {
-    error.value = err?.message || 'No se pudo obtener respuesta del asistente.'
-    mensajes.value = mensajes.value.filter(
-      (item) => item.id !== mensajeUsuario.id && item.id !== mensajeAsistenteId,
-    )
-    entrada.value = mensaje
-  } finally {
-    cargando.value = false
-    desplazarAlFinal()
+function handleKeydown(event) {
+  if (event.key === 'Enter' && !event.shiftKey) {
+    event.preventDefault()
+    enviar()
   }
 }
 
-function limpiarChat() {
-  mensajes.value = []
-  error.value = ''
-  entrada.value = ''
-}
+watch(
+  () => mensajes.value.map((m) => m.contenido).join(''),
+  () => {
+    desplazarAlFinal()
+  },
+)
 
 watch(cargando, () => {
   desplazarAlFinal()
@@ -128,214 +84,430 @@ watch(cargando, () => {
 </script>
 
 <template>
-  <section class="card asistente-card" aria-labelledby="asistente-title">
-    <div class="asistente-header">
-      <div class="asistente-heading">
-        <h2 id="asistente-title">Asistente IA de Aroma Camba (Streaming)</h2>
-        <p class="card-hint">
-          Respuestas en tiempo real palabra por palabra sobre existencias, valorización en Bs.,
-          stock mínimo y reposición usando Ollama local optimizado.
-        </p>
-        <p class="model-pill">
-          Modelo IA: <strong>{{ MODELO_IA }}</strong>
-        </p>
-      </div>
-      <button
-        type="button"
-        class="btn btn--ghost btn--sm"
-        :disabled="cargando || mensajes.length === 0"
-        @click="limpiarChat"
-      >
-        Limpiar chat
-      </button>
-    </div>
+  <section
+    class="chatbot-shell"
+    :class="mode === 'drawer' ? 'chatbot-shell--drawer' : 'chatbot-shell--full'"
+    aria-labelledby="chatbot-title"
+  >
+    <!-- Barra superior del Chatbot -->
+    <header class="chatbot-topbar">
+      <div class="topbar-left">
+        <button
+          v-if="mode === 'full'"
+          type="button"
+          class="btn btn--ghost btn--sm"
+          @click="emit('volver')"
+        >
+          ← Inventario
+        </button>
 
+        <div class="bot-identity">
+          <span class="bot-avatar" aria-hidden="true">IA</span>
+          <div>
+            <h2 id="chatbot-title">Chatbot Aroma Camba</h2>
+            <p class="bot-model">
+              <span class="live-dot" aria-hidden="true"></span>
+              {{ MODELO_IA }} · {{ productos.length }} ítems en contexto
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button
+          v-if="mode === 'drawer'"
+          type="button"
+          class="btn btn--ghost btn--sm"
+          title="Abrir en página completa"
+          @click="emit('expandir')"
+        >
+          Pantalla completa
+        </button>
+        <button
+          type="button"
+          class="btn btn--ghost btn--sm"
+          :disabled="mensajes.length === 0 && !cargando"
+          @click="limpiarChat"
+        >
+          Nuevo chat
+        </button>
+        <button
+          v-if="mode === 'drawer'"
+          type="button"
+          class="btn btn--ghost btn--sm"
+          aria-label="Cerrar panel del chatbot"
+          @click="emit('cerrar')"
+        >
+          ✕
+        </button>
+      </div>
+    </header>
+
+    <!-- Área de conversación -->
     <div
       ref="chatBody"
-      class="chat-body"
+      class="chatbot-messages"
       role="log"
       aria-live="polite"
-      aria-relevant="additions text"
       :aria-busy="cargando"
     >
-      <p v-if="mensajes.length === 0 && !cargando" class="chat-empty">
-        Haz una consulta sobre tu inventario de café y horneados o elige una pregunta rápida.
-      </p>
+      <div class="messages-inner">
+        <!-- Estado de bienvenida estilo ChatGPT -->
+        <div v-if="mensajes.length === 0 && !cargando" class="welcome-screen">
+          <div class="welcome-icon" aria-hidden="true">☕</div>
+          <h3>Asistente de Inventario Local</h3>
+          <p>
+            Pregúntame en lenguaje natural sobre existencias, precios en Bs., productos agotados o
+            plan de reposición. Funciona 100 % local con <strong>{{ MODELO_IA }}</strong>.
+          </p>
 
-      <div
-        v-for="item in mensajes"
-        :key="item.id"
-        class="chat-message"
-        :class="item.rol === 'usuario' ? 'chat-message--user' : 'chat-message--assistant'"
-      >
-        <span class="chat-role">{{ item.rol === 'usuario' ? 'Tú' : 'Asistente Aroma Camba' }}</span>
-
-        <p v-if="item.contenido" class="chat-text">
-          {{ item.contenido }}<span v-if="item.transmitiendo" class="cursor" aria-hidden="true">▍</span>
-        </p>
-        <div v-else-if="item.transmitiendo" class="chat-loading" role="status">
-          <span class="spinner" aria-hidden="true"></span>
-          <span>Generando respuesta con {{ MODELO_IA }}…</span>
+          <div class="starter-grid">
+            <button
+              v-for="item in sugerenciasIniciales"
+              :key="item.titulo"
+              type="button"
+              class="starter-card"
+              @click="enviar(item.texto)"
+            >
+              <strong>{{ item.titulo }}</strong>
+              <span>{{ item.texto }}</span>
+            </button>
+          </div>
         </div>
 
-        <div v-if="item.rol === 'asistente' && !item.transmitiendo" class="chat-meta">
-          <span class="chat-model">{{ item.modelo || MODELO_IA }}</span>
-          <span v-if="item.duracionSeg" class="chat-time">{{ item.duracionSeg }} s</span>
-        </div>
+        <!-- Burbujas de conversación -->
+        <template v-else>
+          <article
+            v-for="item in mensajes"
+            :key="item.id"
+            class="msg-row"
+            :class="item.rol === 'usuario' ? 'msg-row--user' : 'msg-row--bot'"
+          >
+            <div v-if="item.rol !== 'usuario'" class="msg-avatar msg-avatar--bot" aria-hidden="true">
+              IA
+            </div>
+
+            <div class="msg-bubble">
+              <div v-if="item.contenido" class="msg-content">
+                {{ item.contenido }}<span v-if="item.transmitiendo" class="cursor" aria-hidden="true">▍</span>
+              </div>
+              <div v-else-if="item.transmitiendo" class="msg-thinking" role="status">
+                <span class="spinner" aria-hidden="true"></span>
+                <span>Pensando con {{ MODELO_IA }}…</span>
+              </div>
+
+              <div v-if="item.rol !== 'usuario' && !item.transmitiendo" class="msg-footer">
+                <span class="msg-tag">{{ item.modelo || MODELO_IA }}</span>
+                <span v-if="item.duracionSeg" class="msg-time">{{ item.duracionSeg }} s</span>
+              </div>
+            </div>
+
+            <div v-if="item.rol === 'usuario'" class="msg-avatar msg-avatar--user" aria-hidden="true">
+              Tú
+            </div>
+          </article>
+        </template>
       </div>
     </div>
 
-    <p v-if="error" class="chat-error" role="alert">{{ error }}</p>
+    <!-- Error si existe -->
+    <p v-if="error" class="chatbot-error" role="alert">{{ error }}</p>
 
-    <div class="quick-questions" role="group" aria-label="Preguntas rápidas sobre el inventario">
-      <button
-        v-for="pregunta in preguntasRapidas"
-        :key="pregunta"
-        type="button"
-        class="btn btn--ghost btn--sm quick-question"
-        :disabled="cargando"
-        @click="enviar(pregunta)"
-      >
-        {{ pregunta }}
-      </button>
-    </div>
+    <!-- Barra inferior fija de entrada -->
+    <footer class="chatbot-composer">
+      <div class="composer-inner">
+        <div v-if="mensajes.length > 0" class="quick-bar">
+          <button
+            v-for="item in sugerenciasIniciales.slice(0, 3)"
+            :key="item.titulo"
+            type="button"
+            class="quick-chip"
+            :disabled="cargando"
+            @click="enviar(item.texto)"
+          >
+            {{ item.titulo }}
+          </button>
+        </div>
 
-    <form class="chat-form" @submit.prevent="enviar()">
-      <label class="sr-only" for="asistente-mensaje">Mensaje para el asistente</label>
-      <input
-        id="asistente-mensaje"
-        v-model="entrada"
-        type="text"
-        autocomplete="off"
-        maxlength="600"
-        placeholder="Ej. ¿Cuántos cuñapés quedan y cuántos debo hornear?"
-        :disabled="cargando"
-      />
-      <button type="submit" class="btn" :disabled="cargando || !entrada.trim()">
-        {{ cargando ? 'Respondiendo…' : 'Enviar' }}
-      </button>
-    </form>
+        <form class="composer-form" @submit.prevent="enviar()">
+          <label class="sr-only" for="chatbot-input">Escribe tu consulta sobre el inventario</label>
+          <textarea
+            id="chatbot-input"
+            v-model="entrada"
+            rows="1"
+            maxlength="600"
+            placeholder="Escribe tu pregunta sobre el inventario de Aroma Camba… (Enter para enviar)"
+            :disabled="cargando"
+            @keydown="handleKeydown"
+          ></textarea>
+
+          <button
+            v-if="cargando"
+            type="button"
+            class="btn btn--stop"
+            @click="detenerRespuesta"
+          >
+            Detener
+          </button>
+          <button
+            v-else
+            type="submit"
+            class="btn"
+            :disabled="!entrada.trim()"
+          >
+            Enviar
+          </button>
+        </form>
+      </div>
+    </footer>
   </section>
 </template>
 
 <style scoped>
-.asistente-card {
-  gap: 1rem;
+.chatbot-shell {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  overflow: hidden;
 }
 
-.asistente-header {
+.chatbot-shell--full {
+  width: 100%;
+  height: calc(100vh - 2.5rem);
+  min-height: 580px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  box-shadow: var(--shadow);
+}
+
+.chatbot-shell--drawer {
+  width: 100%;
+  height: 100%;
+  border-left: 1px solid var(--border);
+}
+
+.chatbot-topbar {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 0.85rem;
+  gap: 0.75rem;
+  padding: 0.85rem 1.15rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  flex-shrink: 0;
 }
 
-.asistente-heading {
+.topbar-left {
   display: flex;
-  flex: 1 1 300px;
-  flex-direction: column;
-  gap: 0.35rem;
+  align-items: center;
+  gap: 0.75rem;
   min-width: 0;
 }
 
-.card-hint {
-  font-size: 0.84rem;
-  line-height: 1.5;
+.bot-identity {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
 }
 
-.model-pill {
+.bot-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, var(--accent), var(--leaf));
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.bot-identity h2 {
+  font-size: 1rem;
+  line-height: 1.2;
+}
+
+.bot-model {
   display: inline-flex;
   align-items: center;
-  align-self: flex-start;
-  gap: 0.4rem;
-  padding: 0.25rem 0.65rem;
-  border: 1px solid var(--accent-border);
-  border-radius: 999px;
-  background: var(--accent-bg);
-  color: var(--accent);
-  font-size: 0.76rem;
+  gap: 0.35rem;
+  font-size: 0.74rem;
+  color: var(--text);
 }
 
-.model-pill::before {
-  content: '';
-  width: 0.42rem;
-  height: 0.42rem;
+.live-dot {
+  width: 0.48rem;
+  height: 0.48rem;
   border-radius: 50%;
-  background: var(--leaf);
+  background: var(--success);
 }
 
-.model-pill strong {
-  color: var(--text-h);
-  font-weight: 700;
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
 }
 
-.chat-body {
+.chatbot-messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 1.25rem 1rem;
+  background: var(--bg);
+}
+
+.messages-inner {
+  width: 100%;
+  max-width: 820px;
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
-  max-height: 430px;
-  min-height: 220px;
-  overflow-y: auto;
-  padding: 0.9rem;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--surface-alt);
+  gap: 1rem;
 }
 
-.chat-empty {
-  width: 100%;
-  max-width: 480px;
-  margin: auto;
-  padding: 1.1rem;
-  border: 1px dashed var(--border);
-  border-radius: 12px;
-  background: var(--surface);
-  font-size: 0.85rem;
+.welcome-screen {
+  margin: 2.2rem auto 1rem;
+  max-width: 640px;
   text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
 }
 
-.chat-message {
+.welcome-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 18px;
+  background: var(--accent-bg);
+  border: 1px solid var(--accent-border);
+  display: grid;
+  place-items: center;
+  font-size: 1.6rem;
+}
+
+.welcome-screen h3 {
+  font-size: 1.35rem;
+}
+
+.welcome-screen p {
+  font-size: 0.9rem;
+  color: var(--text);
+  max-width: 520px;
+}
+
+.starter-grid {
+  width: 100%;
+  margin-top: 0.5rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.65rem;
+}
+
+.starter-card {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
-  max-width: 88%;
-  padding: 0.65rem 0.85rem;
+  padding: 0.85rem 0.95rem;
   border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--surface);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s ease, background-color 0.15s ease;
 }
 
-.chat-message--user {
-  align-self: flex-end;
-  border-color: var(--accent-border);
-  border-bottom-right-radius: 4px;
+.starter-card:hover {
+  border-color: var(--accent);
   background: var(--accent-bg);
+  transform: translateY(-1px);
 }
 
-.chat-message--assistant {
-  align-self: flex-start;
+.starter-card strong {
+  font-size: 0.84rem;
+  color: var(--text-h);
+}
+
+.starter-card span {
+  font-size: 0.78rem;
+  color: var(--text);
+  line-height: 1.38;
+}
+
+.msg-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+}
+
+.msg-row--user {
+  justify-content: flex-end;
+}
+
+.msg-row--bot {
+  justify-content: flex-start;
+}
+
+.msg-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  font-size: 0.7rem;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  margin-top: 0.15rem;
+}
+
+.msg-avatar--bot {
+  background: var(--leaf-bg);
+  color: var(--leaf);
+  border: 1px solid var(--border);
+}
+
+.msg-avatar--user {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.msg-bubble {
+  max-width: min(78%, 680px);
+  padding: 0.75rem 0.95rem;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.chatbot-shell--drawer .msg-bubble {
+  max-width: 84%;
+}
+
+.msg-row--user .msg-bubble {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  border-color: transparent;
+  border-bottom-right-radius: 4px;
+}
+
+.msg-row--bot .msg-bubble {
   border-bottom-left-radius: 4px;
 }
 
-.chat-role {
-  font-size: 0.66rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--leaf);
-}
-
-.chat-message--user .chat-role {
-  color: var(--accent);
-}
-
-.chat-text {
-  color: var(--text-h);
-  font-size: 0.9rem;
+.msg-content {
+  font-size: 0.92rem;
   line-height: 1.55;
-  overflow-wrap: anywhere;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.msg-row--bot .msg-content {
+  color: var(--text-h);
 }
 
 .cursor {
@@ -351,28 +523,7 @@ watch(cargando, () => {
   }
 }
 
-.chat-meta {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-  margin-top: 0.15rem;
-}
-
-.chat-model {
-  padding: 0.05rem 0.42rem;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--surface-alt);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.66rem;
-}
-
-.chat-time {
-  font-size: 0.68rem;
-  color: var(--text);
-}
-
-.chat-loading {
+.msg-thinking {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
@@ -395,56 +546,114 @@ watch(cargando, () => {
   }
 }
 
-.chat-error {
-  padding: 0.65rem 0.85rem;
-  border: 1px solid var(--danger);
-  border-radius: 10px;
-  background: var(--danger-bg);
-  color: var(--danger);
-  font-size: 0.84rem;
-  font-weight: 600;
-}
-
-.quick-questions {
+.msg-footer {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
   gap: 0.45rem;
 }
 
-.quick-question {
-  border-style: dashed;
+.msg-tag {
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
   background: var(--surface-alt);
-  text-align: left;
-  white-space: normal;
+  border: 1px solid var(--border);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.66rem;
+  color: var(--text);
 }
 
-.chat-form {
+.msg-time {
+  font-size: 0.68rem;
+  color: var(--text);
+}
+
+.chatbot-error {
+  margin: 0 1rem 0.5rem;
+  padding: 0.6rem 0.85rem;
+  border-radius: 10px;
+  border: 1px solid var(--danger);
+  background: var(--danger-bg);
+  color: var(--danger);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.chatbot-composer {
+  padding: 0.8rem 1rem 0.95rem;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  flex-shrink: 0;
+}
+
+.composer-inner {
+  width: 100%;
+  max-width: 820px;
+  margin: 0 auto;
   display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.quick-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.quick-chip {
+  padding: 0.22rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-alt);
+  color: var(--text);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.quick-chip:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.composer-form {
+  display: flex;
+  align-items: flex-end;
   gap: 0.55rem;
 }
 
-.chat-form input {
+.composer-form textarea {
   flex: 1;
-  min-width: 0;
-  padding: 0.58rem 0.75rem;
+  min-height: 44px;
+  max-height: 120px;
+  padding: 0.65rem 0.85rem;
   border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
+  border-radius: 13px;
+  background: var(--bg);
   color: var(--text-h);
+  resize: none;
+  line-height: 1.4;
 }
 
-.chat-form input:focus {
+.composer-form textarea:focus {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-bg);
 }
 
-@media (max-width: 560px) {
-  .chat-form {
-    flex-direction: column;
-  }
-  .chat-form .btn {
-    width: 100%;
+.btn--stop {
+  background: var(--danger);
+  color: #ffffff;
+}
+
+.btn--stop:hover {
+  filter: brightness(0.92);
+}
+
+@media (max-width: 600px) {
+  .chatbot-shell--full {
+    height: calc(100vh - 1.5rem);
+    border-radius: 14px;
   }
 }
 </style>

@@ -4,7 +4,7 @@ const HOST = '127.0.0.1'
 const PORT = Number(process.env.PORT) || 3001
 const OLLAMA_BASE_URL = process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434'
 const OLLAMA_CHAT_URL = process.env.OLLAMA_URL || `${OLLAMA_BASE_URL}/api/chat`
-const OLLAMA_MODEL = process.env.OLLAMA_MODEL || 'qwen-coder-maribel:latest'
+const OLLAMA_MODEL = process.env.OLLAMA_MODEL || 'qwen2.5-coder:1.5b'
 const OLLAMA_KEEP_ALIVE = process.env.OLLAMA_KEEP_ALIVE || '1h'
 const OLLAMA_THREADS = Number(process.env.OLLAMA_THREADS) || 3
 const OLLAMA_TIMEOUT_MS = 90_000
@@ -13,7 +13,7 @@ const MAX_PRODUCTOS_CONTEXTO = 40
 const MAX_EXPLICACIONES_MODELO = 5
 const MAX_EXPLICACION = 220
 const MAX_MENSAJE = 600
-const MAX_HISTORIAL = 6
+const MAX_HISTORIAL = 4
 const CACHE_TTL_MS = 5 * 60 * 1000
 
 const cacheRecomendaciones = new Map()
@@ -81,7 +81,7 @@ function calcularCantidad(producto) {
 function normalizarProductoContexto(entry) {
   if (!entry || typeof entry !== 'object') return null
 
-  const nombre = String(entry.nombre ?? '').trim().slice(0, 100)
+  const nombre = String(entry.nombre ?? '').trim().slice(0, 90)
   if (!nombre) return null
 
   const precio = Number(entry.precio)
@@ -95,7 +95,7 @@ function normalizarProductoContexto(entry) {
   return {
     id: String(entry.id ?? '').trim().slice(0, 80),
     nombre,
-    categoria: String(entry.categoria ?? '').trim().slice(0, 40),
+    categoria: String(entry.categoria ?? '').trim().slice(0, 35),
     precio: Number.isFinite(precio) && precio >= 0 ? precio : 0,
     stock,
     stockMinimo,
@@ -123,27 +123,22 @@ function sanitizarHistorial(historial) {
 }
 
 /**
- * Contexto compacto para minimizar tokens de entrada y acelerar inferencia en CPU.
+ * Tabla ultra-compacta del inventario para minimizar tokens y acelerar CPU.
  */
 function construirContextoCompacto(productos) {
-  if (productos.length === 0) {
-    return 'Inventario vacío (0 productos).'
-  }
+  if (productos.length === 0) return 'Inventario vacío.'
 
-  const totalUnidades = productos.reduce((acc, p) => acc + p.stock, 0)
-  const valorTotal = productos.reduce((acc, p) => acc + p.precio * p.stock, 0)
-  const lineas = productos.map(
-    (p) =>
-      `- ${p.nombre} [${p.categoria}]: Bs.${p.precio}, stock=${p.stock}, min=${p.stockMinimo}, obj=${p.stockObjetivo}`,
-  )
-  const criticos = productos
-    .filter((p) => p.stock <= p.stockMinimo)
-    .map((p) => `${p.nombre} (faltan ${Math.max(0, p.stockObjetivo - p.stock)})`)
+  const totalU = productos.reduce((acc, p) => acc + p.stock, 0)
+  const valorBs = productos.reduce((acc, p) => acc + p.precio * p.stock, 0)
+  const filas = productos.map((p) => {
+    const falta = p.stock <= p.stockMinimo ? Math.max(0, p.stockObjetivo - p.stock) : 0
+    return `${p.nombre}|Bs.${p.precio}|stock:${p.stock}|min:${p.stockMinimo}|obj:${p.stockObjetivo}${falta > 0 ? `|REPONER:${falta}` : ''}`
+  })
 
   return [
-    `Resumen: ${productos.length} productos, ${totalUnidades} u., valor Bs.${valorTotal.toFixed(2)}.`,
-    ...lineas,
-    criticos.length ? `Reponer: ${criticos.join('; ')}.` : 'Sin alertas de reposición.',
+    `TOTALES: ${productos.length} items, ${totalU} unidades, valor Bs.${valorBs.toFixed(2)}.`,
+    'INVENTARIO:',
+    ...filas,
   ].join('\n')
 }
 
@@ -198,13 +193,13 @@ async function explicarConOllama(recomendaciones) {
       temperature: 0,
       num_ctx: 1024,
       num_thread: OLLAMA_THREADS,
-      num_predict: 180,
+      num_predict: 150,
     },
     messages: [
       {
         role: 'system',
         content:
-          'Asistente de Aroma Camba. Redacta en español 1 frase muy breve (máx 15 palabras) por item usando sus números exactos sin cambiar cantidades. Solo JSON: {"explicaciones":[{"id":"...","explicacion":"..."}]}.',
+          'Asistente de inventario de Aroma Camba. Escribe en español 1 frase muy corta (máx 14 palabras) por producto usando sus números exactos sin cambiar cantidades. Solo JSON válido: {"explicaciones":[{"id":"...","explicacion":"..."}]}.',
       },
       {
         role: 'user',
@@ -265,10 +260,10 @@ async function explicarConOllama(recomendaciones) {
 }
 
 const SYSTEM_ASISTENTE =
-  'Eres el asistente de inventario de Aroma Camba (café y horneados típicos de Santa Cruz, Bolivia). ' +
-  'Responde en español, en máximo 3 frases breves y claras en texto plano, usando SOLO el inventario dado. ' +
-  'Si te preguntan algo ajeno al inventario o productos de Aroma Camba, responde únicamente: ' +
-  '«Solo puedo ayudar con el inventario de Aroma Camba (café y horneados cruceños)».'
+  'Eres el asistente de inventario de Aroma Camba (café y horneados de Santa Cruz, Bolivia). ' +
+  'Responde siempre en español claro, directo y amable usando únicamente los datos del inventario adjunto. ' +
+  'Sé breve (2 a 4 líneas o viñetas cortas) y cita precios en Bs. y cantidades exactas. ' +
+  'Si te preguntan algo que no está en el inventario, acláralo brevemente.'
 
 function enviarEventoSSE(res, evento) {
   res.write(`data: ${JSON.stringify(evento)}\n\n`)
@@ -304,12 +299,12 @@ app.post('/api/chat-asistente', async (req, res) => {
     stream: quiereStream,
     keep_alive: OLLAMA_KEEP_ALIVE,
     options: {
-      temperature: 0.2,
+      temperature: 0.15,
       top_p: 0.9,
-      repeat_penalty: 1.05,
+      repeat_penalty: 1.08,
       num_ctx: 1024,
       num_thread: OLLAMA_THREADS,
-      num_predict: 160,
+      num_predict: 130,
     },
     messages: [
       {
@@ -345,7 +340,7 @@ app.post('/api/chat-asistente', async (req, res) => {
 
       if (!response.ok || !response.body) {
         enviarEventoSSE(res, {
-          error: `Ollama respondió con estado ${response.status}. Verifica que ${OLLAMA_MODEL} esté activo.`,
+          error: `Ollama respondió con estado ${response.status}. Verifica que ${OLLAMA_MODEL} esté disponible.`,
         })
         res.end()
         return
@@ -447,19 +442,9 @@ app.post('/api/chat-asistente', async (req, res) => {
   } catch (error) {
     console.warn('No se pudo obtener respuesta del asistente con Ollama:', error.message)
     const esTimeout = esErrorTimeout(error)
-    let mensajeError
-
-    if (esTimeout) {
-      mensajeError =
-        'Ollama tardó demasiado en responder. Intenta nuevamente con una pregunta más breve.'
-    } else if (error?.codigoOllama === 'VACIA') {
-      mensajeError = 'Ollama devolvió una respuesta vacía. Intenta reformular tu pregunta.'
-    } else if (error?.codigoOllama === 'HTTP') {
-      mensajeError = `Ollama respondió con un error al procesar la consulta. Verifica que el modelo ${OLLAMA_MODEL} esté disponible.`
-    } else {
-      mensajeError =
-        'No se pudo contactar con Ollama en http://127.0.0.1:11434. Verifica que esté en ejecución y que el modelo esté descargado.'
-    }
+    const mensajeError = esTimeout
+      ? 'Ollama tardó demasiado en responder. Intenta nuevamente.'
+      : `No se pudo obtener respuesta de Ollama (${OLLAMA_MODEL}).`
 
     res.status(502).json({ error: mensajeError })
   }

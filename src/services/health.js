@@ -79,7 +79,7 @@ async function consultarEstadoOllama() {
       modelo,
       modeloActivo: false,
       disponibles,
-      detalle: `Ollama está conectado, pero el modelo ${modelo} no aparece en /api/tags. Créalo con: ollama create ${modelo.replace(/:latest$/, '')} -f ollama/Modelfile`,
+      detalle: `Ollama está conectado, pero el modelo ${modelo} no aparece en /api/tags. Descárgalo con: ollama pull ${modelo}`,
       actualizadoEn: new Date().toISOString(),
     }
   }

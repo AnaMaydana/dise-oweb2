@@ -7,7 +7,7 @@ Type=simple
 User=maribel
 WorkingDirectory=/home/maribel/aroma-camba
 Environment=PORT=3001
-Environment=OLLAMA_MODEL=qwen-coder-maribel:latest
+Environment=OLLAMA_MODEL=qwen2.5-coder:1.5b
 Environment=OLLAMA_KEEP_ALIVE=1h
 Environment=OLLAMA_THREADS=3
 ExecStart=/home/maribel/.nvm/versions/node/v26.15.1/bin/node /home/maribel/aroma-camba/server/index.js

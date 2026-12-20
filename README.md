@@ -1,6 +1,6 @@
 # Aroma Camba — Café y Horneados Cruceños
 
-Aplicación web dinámica con **Vue 3 + Vite + Express + Nginx** e **Inteligencia Artificial local con Ollama (`qwen-coder-maribel:latest`)** para la gestión automatizada de inventario de un emprendimiento local de café y horneados típicos de **Santa Cruz de la Sierra, Bolivia**.
+Aplicación web dinámica con **Vue 3 + Vite + Express + Nginx** e **Inteligencia Artificial local con Ollama (`qwen2.5-coder:1.5b`)** para la gestión automatizada de inventario de un emprendimiento local de café y horneados típicos de **Santa Cruz de la Sierra, Bolivia**.
 
 ---
 
@@ -12,8 +12,8 @@ Aplicación web dinámica con **Vue 3 + Vite + Express + Nginx** e **Inteligenci
 - **Kardex de movimientos y reposición automatizada con IA:**
   - Registro cronológico de entradas, salidas y reposiciones con fecha/hora en `localStorage`.
   - Plan de reposición automatizada (`POST /api/recomendaciones-compra`) con valorización estimada en Bs., explicaciones redactadas por **`qwen-coder-maribel:latest`** (con caché de 5 minutos y respaldo local) y botones de **Aplicar reposición** / **Reponer todo automáticamente**.
-- **Asistente IA local con streaming en tiempo real:** chat conectado a `POST /api/chat-asistente` vía Server-Sent Events (SSE) para mostrar las respuestas palabra por palabra, con manejo de estados (carga, error, limpieza) y preguntas rápidas.
-- **Indicador de estado de Ollama (`GET /api/health`):** muestra en vivo si el servidor local y el modelo modificado **`qwen-coder-maribel:latest`** están activos.
+- **Chatbot IA local (página completa y panel lateral):** interfaz tipo ChatGPT en vista dedicada de pantalla completa y en panel lateral deslizable desde cualquier módulo, conectado a `POST /api/chat-asistente` vía Server-Sent Events (SSE) con **`qwen2.5-coder:1.5b`** (streaming palabra por palabra, botón de detener, limpieza y tarjetas de preguntas rápidas).
+- **Indicador de estado de Ollama (`GET /api/health`):** muestra en vivo si el servidor local y el modelo **`qwen2.5-coder:1.5b`** están activos.
 
 ---
 

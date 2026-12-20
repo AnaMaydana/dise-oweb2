@@ -1,10 +1,10 @@
 /**
- * Cliente del asistente de inventario con Ollama.
- * Soporta respuestas en tiempo real (streaming SSE) para acelerar la experiencia en CPU local.
+ * Cliente del Chatbot de inventario con Ollama (qwen2.5-coder:1.5b).
+ * Soporta respuestas en tiempo real (streaming SSE) y cancelación con AbortSignal.
  */
-import { fetchConTimeout, leerJsonSeguro } from './http'
+import { leerJsonSeguro } from './http'
 
-const MODELO_IA = 'qwen-coder-maribel:latest'
+const MODELO_IA = 'qwen2.5-coder:1.5b'
 
 function payloadProductos(productos) {
   if (!Array.isArray(productos)) return []
@@ -22,115 +22,128 @@ function payloadProductos(productos) {
   )
 }
 
-async function consultarAsistente({ mensaje, historial = [], productos = [], onToken } = {}) {
+async function consultarAsistente({ mensaje, historial = [], productos = [], onToken, signal } = {}) {
   const texto = String(mensaje ?? '').trim()
   if (!texto) {
-    throw new Error('Escribe una pregunta para el asistente.')
+    throw new Error('Escribe una pregunta para el chatbot.')
   }
 
   const usarStream = typeof onToken === 'function'
-  let response
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort('TIMEOUT'), 95_000)
 
-  try {
-    response = await fetchConTimeout(
-      '/api/chat-asistente',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(usarStream ? { Accept: 'text/event-stream' } : {}),
-        },
-        body: JSON.stringify({
-          mensaje: texto,
-          historial: Array.isArray(historial) ? historial : [],
-          productos: payloadProductos(productos),
-          stream: usarStream,
-        }),
-      },
-      95_000,
-    )
-  } catch (error) {
-    if (error?.code === 'TIMEOUT') {
-      throw new Error(
-        'El asistente tardó demasiado en responder. Intenta nuevamente con una pregunta más breve.',
-      )
+  const onExternalAbort = () => controller.abort('USER_ABORT')
+  if (signal) {
+    if (signal.aborted) {
+      clearTimeout(timeoutId)
+      throw Object.assign(new Error('Consulta cancelada.'), { code: 'ABORTED' })
     }
-    throw new Error('No se pudo contactar con el backend local de Aroma Camba.')
+    signal.addEventListener('abort', onExternalAbort, { once: true })
   }
 
-  if (!response.ok) {
-    const data = await leerJsonSeguro(response)
-    throw new Error(
-      data?.error || `El backend respondió con estado ${response.status}.`,
-    )
-  }
+  let response
+  try {
+    response = await fetch('/api/chat-asistente', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(usarStream ? { Accept: 'text/event-stream' } : {}),
+      },
+      body: JSON.stringify({
+        mensaje: texto,
+        historial: Array.isArray(historial) ? historial : [],
+        productos: payloadProductos(productos),
+        stream: usarStream,
+      }),
+      signal: controller.signal,
+    })
 
-  if (usarStream && response.body) {
-    const reader = response.body.getReader()
-    const decoder = new TextDecoder()
-    let buffer = ''
-    let acumulado = ''
-    let modeloFinal = MODELO_IA
+    if (!response.ok) {
+      const data = await leerJsonSeguro(response)
+      throw new Error(data?.error || `El backend respondió con estado ${response.status}.`)
+    }
 
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
+    if (usarStream && response.body) {
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      let acumulado = ''
+      let modeloFinal = MODELO_IA
 
-      buffer += decoder.decode(value, { stream: true })
-      const eventos = buffer.split('\n\n')
-      buffer = eventos.pop() ?? ''
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
 
-      for (const bloque of eventos) {
-        const linea = bloque
-          .split('\n')
-          .find((item) => item.startsWith('data:'))
-        if (!linea) continue
+        buffer += decoder.decode(value, { stream: true })
+        const eventos = buffer.split('\n\n')
+        buffer = eventos.pop() ?? ''
 
-        let data
-        try {
-          data = JSON.parse(linea.slice(5).trim())
-        } catch {
-          continue
+        for (const bloque of eventos) {
+          const linea = bloque.split('\n').find((item) => item.startsWith('data:'))
+          if (!linea) continue
+
+          let data
+          try {
+            data = JSON.parse(linea.slice(5).trim())
+          } catch {
+            continue
+          }
+
+          if (data?.error) {
+            throw new Error(data.error)
+          }
+
+          if (typeof data?.modelo === 'string' && data.modelo.trim()) {
+            modeloFinal = data.modelo.trim()
+          }
+
+          if (typeof data?.delta === 'string' && data.delta.length > 0) {
+            acumulado += data.delta
+            onToken(data.delta, acumulado, modeloFinal)
+          }
         }
+      }
 
-        if (data?.error) {
-          throw new Error(data.error)
-        }
+      if (!acumulado.trim()) {
+        throw new Error('El asistente devolvió una respuesta vacía. Intenta nuevamente.')
+      }
 
-        if (typeof data?.modelo === 'string' && data.modelo.trim()) {
-          modeloFinal = data.modelo.trim()
-        }
-
-        if (typeof data?.delta === 'string' && data.delta.length > 0) {
-          acumulado += data.delta
-          onToken(data.delta, acumulado, modeloFinal)
-        }
+      return {
+        respuesta: acumulado.trim(),
+        modelo: modeloFinal,
+        motor: 'ollama',
       }
     }
 
-    if (!acumulado.trim()) {
+    const data = await leerJsonSeguro(response)
+    if (typeof data?.respuesta !== 'string' || !data.respuesta.trim()) {
       throw new Error('El asistente devolvió una respuesta vacía. Intenta nuevamente.')
     }
 
+    const modelo =
+      typeof data.modelo === 'string' && data.modelo.trim() ? data.modelo.trim() : MODELO_IA
+
     return {
-      respuesta: acumulado.trim(),
-      modelo: modeloFinal,
-      motor: 'ollama',
+      respuesta: data.respuesta.trim(),
+      modelo,
+      motor: data.motor === 'ollama' ? 'ollama' : data.motor || 'ollama',
     }
-  }
-
-  const data = await leerJsonSeguro(response)
-  if (typeof data?.respuesta !== 'string' || !data.respuesta.trim()) {
-    throw new Error('El asistente devolvió una respuesta vacía. Intenta nuevamente.')
-  }
-
-  const modelo =
-    typeof data.modelo === 'string' && data.modelo.trim() ? data.modelo.trim() : MODELO_IA
-
-  return {
-    respuesta: data.respuesta.trim(),
-    modelo,
-    motor: data.motor === 'ollama' ? 'ollama' : data.motor || 'ollama',
+  } catch (error) {
+    if (controller.signal.aborted) {
+      if (controller.signal.reason === 'USER_ABORT') {
+        throw Object.assign(new Error('Respuesta detenida por el usuario.'), { code: 'ABORTED' })
+      }
+      throw new Error(
+        'El chatbot tardó demasiado en responder. Intenta con una pregunta más breve.',
+      )
+    }
+    if (error instanceof TypeError) {
+      throw new Error('No se pudo contactar con el backend local de Aroma Camba.')
+    }
+    throw error
+  } finally {
+    clearTimeout(timeoutId)
+    if (signal) signal.removeEventListener('abort', onExternalAbort)
   }
 }
 
