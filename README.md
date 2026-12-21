@@ -107,13 +107,23 @@ API Aroma Camba escuchando en http://127.0.0.1:3001
 Ollama configurado en http://127.0.0.1:11434/api/chat | modelo: qwen2.5-coder:1.5b | hilos: 3 | keep_alive: 1h
 ```
 
-### Terminal 3 — Iniciar el Frontend Vue 3 (Vite en puerto `5173`)
+### Terminal 3 — Iniciar el Frontend Vue 3 (Vite)
+En modo local (puerto `5173`):
 ```bash
 npm run dev
 ```
 Salida esperada:
 ```text
 ➜  Local:   http://localhost:5173/
+```
+*(Opcional)* Para exponer la aplicación en tu **IP de red local en el puerto `8080`** sin instalar Nginx:
+```bash
+npm run dev -- --host 0.0.0.0 --port 8080
+```
+Salida esperada:
+```text
+➜  Local:   http://localhost:8080/
+➜  Network: http://<TU-IP-LOCAL>:8080/
 ```
 
 ### Verificar que todo funciona correctamente
@@ -166,11 +176,12 @@ sudo systemctl enable --now aroma-camba-api.service
 
 ## 5. Funcionalidades del sistema
 
-- **Panel Visual de Stock:** tarjetas con fotografías propias de los ítems de Aroma Camba, barra visual de nivel de existencias (`Óptimo`, `Bajo mínimo`, `Agotado`), valorización unitaria y total en Bolivianos (`Bs.`), y controles rápidos (`−1 Salida`, `+1 Entrada`, `Reponer` y `Editar ficha`).
-- **Control de Almacén:** resumen lateral de existencias y valorización por categoría, indicador de **Salud de stock (%)**, alertas críticas con reposición en 1 clic y **Exportar inventario CSV**.
-- **Altas, Bajas y Tabla (CRUD):** formulario con validación, galería de imágenes locales sugeridas, subida de foto propia y persistencia automática en `localStorage`.
-- **Reposición IA y Kardex:** cálculo determinístico de reposiciones en servidor con explicaciones generadas por Ollama (con caché de 5 min y respaldo local), botones de **Aplicar reposición** / **Reponer todo automáticamente** y **Kardex de movimientos** filtrable (`Entradas`, `Salidas`, `Reposiciones`).
-- **Chatbot IA Local (Página completa y Panel lateral):** interfaz moderna estilo ChatGPT accesible en pantalla completa (**Chatbot IA**) o como panel lateral deslizable desde cualquier pestaña, con streaming palabra por palabra (SSE), botón **Detener**, limpieza de conversación y preguntas rápidas.
+- **Diseño a pantalla completa y Tema Claro / Oscuro:** interfaz a ancho completo (`100%`) tanto en el panel principal como en el Chatbot IA, con botón de cambio de **Modo oscuro / Modo claro** en la esquina superior izquierda persistido en `localStorage`.
+- **Inventario (Panel Visual + Control de Almacén):** barra de filtros compacta (buscador en vivo, estado de stock `Todos` / `Bajo stock` / `Óptimo` y filtro por categoría), tarjetas con fotografías propias, indicador visual de stock, acciones rápidas (`−1 Salida`, `+1 Entrada`, `Reponer` y `Editar ficha`), resumen lateral por categoría y exportación a **CSV**.
+- **Gestión y Tabla (CRUD):** módulo dedicado con formulario fijo a la izquierda (validación, galería de imágenes locales sugeridas y carga de foto propia en Base64) y tabla administrativa filtrable a la derecha, todo persistido en `localStorage`.
+- **Reposición IA:** resumen en vivo de ítems críticos, unidades faltantes y valorización estimada en Bs.; cálculo determinístico en servidor con explicaciones generadas por Ollama usando JSON estructurado (`format`) y refresco automático al modificar cualquier producto.
+- **Kardex de Movimientos:** pestaña dedicada con 4 indicadores de resumen (`Total`, `Entradas`, `Salidas`, `Reposiciones`), filtro por tipo y buscador por producto en tabla cronológica.
+- **Chatbot IA Local (Pantalla completa y Panel lateral):** interfaz estilo ChatGPT con streaming palabra por palabra (SSE), botón **Detener**, limpieza de chat, preguntas rápidas y **sincronización automática en tiempo real** cuando se editan datos del inventario.
 
 ---
 
@@ -209,15 +220,17 @@ aroma-camba/
     ├── App.vue                    # Interfaz principal por módulos + drawer del Chatbot
     ├── style.css                  # Variables CSS (paleta cálida claro/oscuro)
     ├── components/
-    │   ├── AsistenteIA.vue        # Chatbot IA (modo página completa y panel lateral)
+    │   ├── AsistenteIA.vue        # Chatbot IA (pantalla completa y panel lateral)
     │   ├── CatalogoVisual.vue     # Tarjetas visuales de inventario con stock y acciones
     │   ├── OllamaStatusBadge.vue  # Indicador en vivo de /api/health
     │   ├── ProductForm.vue        # Formulario CRUD con galería y carga de fotos
     │   ├── ProductList.vue        # Tabla administrativa con miniaturas y controles
-    │   └── ResumenInventario.vue  # Panel lateral Control de Almacén por categoría
+    │   ├── ResumenInventario.vue  # Panel lateral Control de Almacén por categoría
+    │   └── ThemeToggle.vue        # Botón superior izquierdo de Modo claro / Modo oscuro
     ├── composables/
-    │   ├── useChat.js             # Estado compartido del Chatbot y cancelación
-    │   └── useProducts.js         # Estado CRUD, Kardex, localStorage y CSV
+    │   ├── useChat.js             # Estado compartido del Chatbot, sincronización y cancelación
+    │   ├── useProducts.js         # Estado CRUD, Kardex, localStorage y CSV
+    │   └── useTheme.js            # Estado persistente del tema claro / oscuro
     ├── services/
     │   ├── asistente.js           # Cliente SSE streaming hacia /api/chat-asistente
     │   ├── health.js              # Cliente de /api/health
@@ -234,4 +247,5 @@ aroma-camba/
 - **El badge dice «Modelo no disponible»:** ejecuta `ollama pull qwen2.5-coder:1.5b` y recarga la página.
 - **No se puede contactar con el backend local:** asegúrate de haber ejecutado `npm run server` en una terminal aparte (puerto `3001`).
 - **La primera consulta al Chatbot tarda varios segundos:** es normal únicamente en la primera consulta mientras Ollama carga el modelo (`~1.1 GB`) en RAM; las consultas siguientes responden mucho más rápido mientras permanezca en memoria (`keep_alive: 1h`).
+- **Error `ERR_MODULE_NOT_FOUND` en `node_modules/.bin/vite`:** ocurre si la carpeta `node_modules` fue copiada sin preservar enlaces simbólicos. Solución: ejecuta `npm rebuild` o elimina `node_modules` y vuelve a ejecutar `npm install`.
 - **Comprobación rápida de compilación:** ejecuta `npm run build` para verificar que el proyecto compila sin errores.
