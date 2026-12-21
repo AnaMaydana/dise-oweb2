@@ -10,10 +10,11 @@ function payloadProductos(productos) {
   if (!Array.isArray(productos)) return []
 
   return productos.map(
-    ({ id, nombre, categoria, precio, stock, stockMinimo, stockObjetivo }) => ({
+    ({ id, nombre, categoria, marca, precio, stock, stockMinimo, stockObjetivo }) => ({
       id,
       nombre,
       categoria,
+      marca,
       precio,
       stock,
       stockMinimo,

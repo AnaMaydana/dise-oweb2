@@ -28,12 +28,45 @@ function limpiarChat() {
   cargando.value = false
 }
 
+/**
+ * Marca un punto de sincronización en el chat cuando el inventario cambia,
+ * de modo que el historial previo (con precios o stocks antiguos) no confunda al modelo.
+ */
+function notificarCambioInventario() {
+  if (mensajes.value.length === 0) return
+
+  const ultimo = mensajes.value[mensajes.value.length - 1]
+  const aviso = {
+    id: createId(),
+    rol: 'sistema',
+    contenido: 'Inventario actualizado · el chatbot ya usa los nuevos datos.',
+  }
+
+  if (ultimo?.rol === 'sistema') {
+    mensajes.value = [...mensajes.value.slice(0, -1), aviso]
+    return
+  }
+
+  mensajes.value = [...mensajes.value, aviso]
+}
+
 async function enviarMensaje(texto, productos = []) {
   const mensaje = String(texto ?? '').trim()
   if (!mensaje || cargando.value) return false
 
-  const historial = mensajes.value
-    .filter((item) => item.contenido && !item.transmitiendo)
+  let ultimoCorteSistema = -1
+  for (let i = mensajes.value.length - 1; i >= 0; i -= 1) {
+    if (mensajes.value[i].rol === 'sistema') {
+      ultimoCorteSistema = i
+      break
+    }
+  }
+
+  const mensajesRecientes =
+    ultimoCorteSistema >= 0 ? mensajes.value.slice(ultimoCorteSistema + 1) : mensajes.value
+
+  const historial = mensajesRecientes
+    .filter((item) => item.rol !== 'sistema' && item.contenido && !item.transmitiendo)
     .slice(-4)
     .map((item) => ({
       role: item.rol === 'usuario' ? 'user' : 'assistant',
@@ -124,4 +157,12 @@ async function enviarMensaje(texto, productos = []) {
   }
 }
 
-export { cargando, detenerRespuesta, enviarMensaje, error, limpiarChat, mensajes }
+export {
+  cargando,
+  detenerRespuesta,
+  enviarMensaje,
+  error,
+  limpiarChat,
+  mensajes,
+  notificarCambioInventario,
+}

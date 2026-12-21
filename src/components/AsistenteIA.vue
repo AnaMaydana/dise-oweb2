@@ -9,6 +9,7 @@ import {
   mensajes,
 } from '../composables/useChat'
 import { MODELO_IA } from '../services/asistente'
+import ThemeToggle from './ThemeToggle.vue'
 
 const props = defineProps({
   productos: {
@@ -92,6 +93,8 @@ watch(cargando, () => {
     <!-- Barra superior del Chatbot -->
     <header class="chatbot-topbar">
       <div class="topbar-left">
+        <ThemeToggle v-if="mode === 'full'" />
+
         <button
           v-if="mode === 'full'"
           type="button"
@@ -107,7 +110,7 @@ watch(cargando, () => {
             <h2 id="chatbot-title">Chatbot Aroma Camba</h2>
             <p class="bot-model">
               <span class="live-dot" aria-hidden="true"></span>
-              {{ MODELO_IA }} · {{ productos.length }} ítems en contexto
+              {{ MODELO_IA }} · {{ productos.length }} ítems sincronizados en vivo
             </p>
           </div>
         </div>
@@ -177,35 +180,41 @@ watch(cargando, () => {
 
         <!-- Burbujas de conversación -->
         <template v-else>
-          <article
-            v-for="item in mensajes"
-            :key="item.id"
-            class="msg-row"
-            :class="item.rol === 'usuario' ? 'msg-row--user' : 'msg-row--bot'"
-          >
-            <div v-if="item.rol !== 'usuario'" class="msg-avatar msg-avatar--bot" aria-hidden="true">
-              IA
+          <template v-for="item in mensajes" :key="item.id">
+            <div v-if="item.rol === 'sistema'" class="msg-system" role="status">
+              <span class="system-dot" aria-hidden="true"></span>
+              <span>{{ item.contenido }}</span>
             </div>
 
-            <div class="msg-bubble">
-              <div v-if="item.contenido" class="msg-content">
-                {{ item.contenido }}<span v-if="item.transmitiendo" class="cursor" aria-hidden="true">▍</span>
-              </div>
-              <div v-else-if="item.transmitiendo" class="msg-thinking" role="status">
-                <span class="spinner" aria-hidden="true"></span>
-                <span>Pensando con {{ MODELO_IA }}…</span>
+            <article
+              v-else
+              class="msg-row"
+              :class="item.rol === 'usuario' ? 'msg-row--user' : 'msg-row--bot'"
+            >
+              <div v-if="item.rol !== 'usuario'" class="msg-avatar msg-avatar--bot" aria-hidden="true">
+                IA
               </div>
 
-              <div v-if="item.rol !== 'usuario' && !item.transmitiendo" class="msg-footer">
-                <span class="msg-tag">{{ item.modelo || MODELO_IA }}</span>
-                <span v-if="item.duracionSeg" class="msg-time">{{ item.duracionSeg }} s</span>
-              </div>
-            </div>
+              <div class="msg-bubble">
+                <div v-if="item.contenido" class="msg-content">
+                  {{ item.contenido }}<span v-if="item.transmitiendo" class="cursor" aria-hidden="true">▍</span>
+                </div>
+                <div v-else-if="item.transmitiendo" class="msg-thinking" role="status">
+                  <span class="spinner" aria-hidden="true"></span>
+                  <span>Pensando con {{ MODELO_IA }}…</span>
+                </div>
 
-            <div v-if="item.rol === 'usuario'" class="msg-avatar msg-avatar--user" aria-hidden="true">
-              Tú
-            </div>
-          </article>
+                <div v-if="item.rol !== 'usuario' && !item.transmitiendo" class="msg-footer">
+                  <span class="msg-tag">{{ item.modelo || MODELO_IA }}</span>
+                  <span v-if="item.duracionSeg" class="msg-time">{{ item.duracionSeg }} s</span>
+                </div>
+              </div>
+
+              <div v-if="item.rol === 'usuario'" class="msg-avatar msg-avatar--user" aria-hidden="true">
+                Tú
+              </div>
+            </article>
+          </template>
         </template>
       </div>
     </div>
@@ -273,11 +282,11 @@ watch(cargando, () => {
 
 .chatbot-shell--full {
   width: 100%;
-  height: calc(100vh - 2.5rem);
-  min-height: 580px;
-  border: 1px solid var(--border);
-  border-radius: 20px;
-  box-shadow: var(--shadow);
+  height: 100vh;
+  min-height: 100vh;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .chatbot-shell--drawer {
@@ -354,14 +363,14 @@ watch(cargando, () => {
 .chatbot-messages {
   flex: 1;
   overflow-y: auto;
-  padding: 1.25rem 1rem;
+  padding: 1.5rem 1.5rem;
   background: var(--bg);
 }
 
 .messages-inner {
   width: 100%;
-  max-width: 820px;
-  margin: 0 auto;
+  max-width: none;
+  margin: 0;
   display: flex;
   flex-direction: column;
   gap: 1rem;
@@ -369,7 +378,8 @@ watch(cargando, () => {
 
 .welcome-screen {
   margin: 2.2rem auto 1rem;
-  max-width: 640px;
+  width: 100%;
+  max-width: 980px;
   text-align: center;
   display: flex;
   flex-direction: column;
@@ -442,6 +452,27 @@ watch(cargando, () => {
   gap: 0.6rem;
 }
 
+.msg-system {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.3rem 0.85rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.system-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: var(--success);
+}
+
 .msg-row--user {
   justify-content: flex-end;
 }
@@ -474,7 +505,7 @@ watch(cargando, () => {
 }
 
 .msg-bubble {
-  max-width: min(78%, 680px);
+  max-width: min(80%, 980px);
   padding: 0.75rem 0.95rem;
   border-radius: 16px;
   border: 1px solid var(--border);
@@ -579,7 +610,7 @@ watch(cargando, () => {
 }
 
 .chatbot-composer {
-  padding: 0.8rem 1rem 0.95rem;
+  padding: 0.85rem 1.5rem 1rem;
   border-top: 1px solid var(--border);
   background: var(--surface);
   flex-shrink: 0;
@@ -587,8 +618,8 @@ watch(cargando, () => {
 
 .composer-inner {
   width: 100%;
-  max-width: 820px;
-  margin: 0 auto;
+  max-width: none;
+  margin: 0;
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
@@ -652,8 +683,13 @@ watch(cargando, () => {
 
 @media (max-width: 600px) {
   .chatbot-shell--full {
-    height: calc(100vh - 1.5rem);
-    border-radius: 14px;
+    height: 100vh;
+    border-radius: 0;
+  }
+
+  .chatbot-messages,
+  .chatbot-composer {
+    padding-inline: 0.85rem;
   }
 }
 </style>

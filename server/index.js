@@ -96,6 +96,7 @@ function normalizarProductoContexto(entry) {
     id: String(entry.id ?? '').trim().slice(0, 80),
     nombre,
     categoria: String(entry.categoria ?? '').trim().slice(0, 35),
+    marca: String(entry.marca ?? '').trim().slice(0, 45),
     precio: Number.isFinite(precio) && precio >= 0 ? precio : 0,
     stock,
     stockMinimo,
@@ -137,7 +138,8 @@ function construirContextoCompacto(productos) {
 
   const fmt = (p) => {
     const falta = Math.max(0, p.stockObjetivo - p.stock)
-    return `${p.nombre} (precio Bs.${p.precio}, stock ${p.stock} u., mín ${p.stockMinimo}, obj ${p.stockObjetivo}${p.stock <= p.stockMinimo ? `, reponer ${falta} u.` : ''})`
+    const meta = [p.categoria, p.marca].filter(Boolean).join(' · ')
+    return `${p.nombre}${meta ? ` [${meta}]` : ''} (precio Bs.${p.precio}, stock ${p.stock} u., mín ${p.stockMinimo}, obj ${p.stockObjetivo}${p.stock <= p.stockMinimo ? `, reponer ${falta} u.` : ''})`
   }
 
   return [
@@ -185,7 +187,11 @@ function explicacionCoherente(explicacion, recomendacion) {
       recomendacion.stockMinimo,
       recomendacion.stockObjetivo,
       recomendacion.cantidad,
-    ].map((numero) => String(Number(numero))),
+      recomendacion.precio,
+      Math.round(recomendacion.costoEstimado ?? 0),
+    ]
+      .filter((numero) => Number.isFinite(Number(numero)))
+      .map((numero) => String(Number(numero))),
   )
 
   return (explicacion.match(/\d+/g) ?? []).every((numero) =>
@@ -201,17 +207,34 @@ async function explicarConOllama(recomendaciones) {
     model: OLLAMA_MODEL,
     stream: false,
     keep_alive: OLLAMA_KEEP_ALIVE,
+    format: {
+      type: 'object',
+      properties: {
+        explicaciones: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string' },
+              explicacion: { type: 'string' },
+            },
+            required: ['id', 'explicacion'],
+          },
+        },
+      },
+      required: ['explicaciones'],
+    },
     options: {
-      temperature: 0,
-      num_ctx: 1024,
+      temperature: 0.1,
+      num_ctx: 2048,
       num_thread: OLLAMA_THREADS,
-      num_predict: 150,
+      num_predict: 500,
     },
     messages: [
       {
         role: 'system',
         content:
-          'Asistente de inventario de Aroma Camba. Escribe en español 1 frase muy corta (máx 14 palabras) por producto usando sus números exactos sin cambiar cantidades. Solo JSON válido: {"explicaciones":[{"id":"...","explicacion":"..."}]}.',
+          'Eres el asistente de inventario de Aroma Camba. Para cada producto recibido devuelve exactamente su mismo "id" y una "explicacion" breve en español (máximo 16 palabras) justificando la reposición usando solo los números entregados (stock, min, obj, reponer), sin inventar otras cifras. Responde únicamente con JSON válido.',
       },
       {
         role: 'user',
@@ -273,7 +296,7 @@ async function explicarConOllama(recomendaciones) {
 
 const SYSTEM_ASISTENTE =
   'Eres el asistente de inventario de Aroma Camba (café y horneados de Santa Cruz, Bolivia). ' +
-  'Responde siempre en español claro, directo y amable usando únicamente los datos del inventario adjunto. ' +
+  'Responde siempre en español claro, directo y amable usando únicamente los datos actuales del inventario adjunto (actualizados en tiempo real). ' +
   'Sé breve (2 a 4 líneas o viñetas cortas) y cita precios en Bs. y cantidades exactas. ' +
   'Si te preguntan algo que no está en el inventario, acláralo brevemente.'
 
@@ -522,7 +545,16 @@ app.post('/api/recomendaciones-compra', async (req, res) => {
   }
 
   const cacheKey = JSON.stringify(
-    recomendaciones.map((r) => [r.id, r.nombre, r.stock, r.stockMinimo, r.stockObjetivo, r.cantidad]),
+    recomendaciones.map((r) => [
+      r.id,
+      r.nombre,
+      r.precio,
+      r.costoEstimado,
+      r.stock,
+      r.stockMinimo,
+      r.stockObjetivo,
+      r.cantidad,
+    ]),
   )
   const cached = cacheRecomendaciones.get(cacheKey)
   if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {

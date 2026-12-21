@@ -22,7 +22,7 @@
 
   font: 16px/1.55 system-ui, 'Segoe UI', Roboto, sans-serif;
   letter-spacing: 0.1px;
-  color-scheme: light dark;
+  color-scheme: light;
   color: var(--text);
   background: var(--bg);
   font-synthesis: none;
@@ -31,8 +31,32 @@
   -moz-osx-font-smoothing: grayscale;
 }
 
+:root[data-theme='dark'] {
+  --text: #c2b3a3;
+  --text-h: #faf4ec;
+  --bg: #17120e;
+  --surface: #221b15;
+  --surface-alt: #2b221b;
+  --border: #3c3026;
+  --accent: #e08e5a;
+  --accent-strong: #c9733e;
+  --accent-contrast: #1b110a;
+  --accent-bg: rgba(224, 142, 90, 0.16);
+  --accent-border: rgba(224, 142, 90, 0.5);
+  --leaf: #4ade80;
+  --leaf-bg: rgba(74, 222, 128, 0.14);
+  --danger: #f87171;
+  --danger-bg: rgba(248, 113, 113, 0.13);
+  --success: #4ade80;
+  --success-bg: rgba(74, 222, 128, 0.13);
+  --warning: #fbbf24;
+  --warning-bg: rgba(251, 191, 36, 0.13);
+  --shadow: 0 18px 40px -28px rgba(0, 0, 0, 0.88);
+  color-scheme: dark;
+}
+
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme='light']) {
     --text: #c2b3a3;
     --text-h: #faf4ec;
     --bg: #17120e;
@@ -53,6 +77,7 @@
     --warning: #fbbf24;
     --warning-bg: rgba(251, 191, 36, 0.13);
     --shadow: 0 18px 40px -28px rgba(0, 0, 0, 0.88);
+    color-scheme: dark;
   }
 }
 
@@ -65,6 +90,7 @@ body {
   min-height: 100vh;
   background: var(--bg);
   color: var(--text);
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
 
 #app {
