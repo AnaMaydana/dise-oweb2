@@ -274,6 +274,16 @@ watch(
   { deep: true },
 )
 
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key === STORAGE_KEY) {
+      products.value = loadProducts()
+    } else if (event.key === MOVEMENTS_STORAGE_KEY) {
+      movimientos.value = loadMovements()
+    }
+  })
+}
+
 function registrarMovimiento({ producto, tipo, cantidad, stockAnterior, stockNuevo }) {
   const monto = tipo === 'salida' ? Number((cantidad * (producto.precio || 0)).toFixed(2)) : 0
   const movimiento = {

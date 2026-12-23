@@ -124,9 +124,9 @@ function sanitizarHistorial(historial) {
 }
 
 /**
- * Contexto pre-clasificado en español claro para máxima precisión y velocidad en modelos 1.5B.
+ * Contexto pre-clasificado (una línea limpia por producto) para máxima precisión en modelos 1.5B.
  */
-function construirContextoCompacto(productos) {
+function construirContextoCompacto(productos, productosDestacados = []) {
   if (productos.length === 0) return 'Inventario vacío (0 productos).'
 
   const totalU = productos.reduce((acc, p) => acc + p.stock, 0)
@@ -139,21 +139,37 @@ function construirContextoCompacto(productos) {
   const fmt = (p) => {
     const falta = Math.max(0, p.stockObjetivo - p.stock)
     const meta = [p.categoria, p.marca].filter(Boolean).join(' · ')
-    return `${p.nombre}${meta ? ` [${meta}]` : ''} (precio Bs.${p.precio}, stock ${p.stock} u., mín ${p.stockMinimo}, obj ${p.stockObjetivo}${p.stock <= p.stockMinimo ? `, reponer ${falta} u.` : ''})`
+    const extra = p.stock <= p.stockMinimo ? `, reponer ${falta} u.` : ''
+    return `- ${p.nombre}${meta ? ` [${meta}]` : ''} | precio: Bs.${p.precio} | stock actual: ${p.stock} u. | mín: ${p.stockMinimo} | obj: ${p.stockObjetivo}${extra}`
   }
 
-  return [
+  const bloques = [
     `RESUMEN: ${productos.length} productos, ${totalU} unidades en total, valor total Bs.${valorBs.toFixed(2)}.`,
     agotados.length
-      ? `AGOTADOS (stock 0): ${agotados.map(fmt).join('; ')}.`
+      ? `AGOTADOS (stock 0):\n${agotados.map(fmt).join('\n')}`
       : 'AGOTADOS (stock 0): ninguno.',
     bajoMinimo.length
-      ? `BAJO STOCK MÍNIMO (requieren reposición): ${bajoMinimo.map(fmt).join('; ')}.`
+      ? `BAJO STOCK MÍNIMO (requieren reposición):\n${bajoMinimo.map(fmt).join('\n')}`
       : 'BAJO STOCK MÍNIMO: ninguno.',
     optimos.length
-      ? `STOCK ÓPTIMO: ${optimos.map(fmt).join('; ')}.`
+      ? `STOCK ÓPTIMO:\n${optimos.map(fmt).join('\n')}`
       : 'STOCK ÓPTIMO: ninguno.',
-  ].join('\n')
+  ]
+
+  if (productosDestacados.length > 0) {
+    const detalle = productosDestacados.map((p) => {
+      const falta = p.stock <= p.stockMinimo ? Math.max(0, p.stockObjetivo - p.stock) : 0
+      const estado =
+        p.stock === 0 ? 'Agotado' : p.stock <= p.stockMinimo ? 'Bajo stock mínimo' : 'Stock óptimo'
+      return `- ${p.nombre}: stock actual = ${p.stock} u., precio = Bs.${p.precio}, stock mínimo = ${p.stockMinimo} u., stock objetivo = ${p.stockObjetivo} u., estado = ${estado}, unidades por reponer = ${falta} u.`
+    })
+
+    bloques.push(
+      `DATO EXACTO DEL PRODUCTO CONSULTADO (usa exclusivamente estas cifras exactas, sin sumar ni modificar números):\n${detalle.join('\n')}`,
+    )
+  }
+
+  return bloques.join('\n\n')
 }
 
 function explicacionLocal(recomendacion) {
@@ -294,11 +310,207 @@ async function explicarConOllama(recomendaciones) {
   }
 }
 
+const MENSAJE_FUERA_DE_DOMINIO =
+  'Solo puedo ayudarte con consultas sobre el inventario de Aroma Camba (productos, stock, precios en Bs., categorías y reposición).'
+
+const STOPWORDS_ES = new Set([
+  'con', 'del', 'las', 'los', 'por', 'para', 'una', 'uno', 'unos', 'unas',
+  'que', 'mas', 'sin', 'sobre', 'entre', 'desde', 'hasta', 'como', 'donde',
+  'cuando', 'cual', 'cuales', 'quien', 'quienes', 'esto', 'esta', 'estos',
+  'estas', 'ese', 'esa', 'esos', 'esas', 'porcion', 'tipo', 'sabor',
+])
+
+const PALABRAS_DOMINIO_INVENTARIO = new Set([
+  'aroma', 'camba', 'inventario', 'stock', 'almacen', 'deposito', 'bodega',
+  'existencia', 'existencias', 'disponible', 'disponibles', 'disponibilidad',
+  'catalogo', 'producto', 'productos', 'item', 'items', 'articulo', 'articulos',
+  'mercaderia', 'mercancia', 'reponer', 'reponerlo', 'reponerlos', 'reponerlas',
+  'reposicion', 'abastecer', 'abastecimiento', 'resurtir', 'faltan', 'falta',
+  'faltante', 'faltantes', 'agotado', 'agotados', 'agotada', 'agotadas',
+  'agotar', 'agotarse', 'critico', 'criticos', 'critica', 'criticas',
+  'urgente', 'urgentes', 'minimo', 'minimos', 'objetivo', 'optimo', 'optimos',
+  'precio', 'precios', 'cuesta', 'cuestan', 'costar', 'costo', 'costos',
+  'valorizacion', 'valoracion', 'boliviano', 'bolivianos',
+  'caro', 'caros', 'cara', 'caras', 'barato', 'baratos', 'barata', 'baratas',
+  'economico', 'economicos', 'unidad', 'unidades', 'inversion', 'invertir',
+  'presupuesto', 'compra', 'compras', 'comprar', 'pedido', 'pedidos',
+  'kardex', 'movimiento', 'movimientos', 'venta', 'ventas', 'vender',
+  'categoria', 'categorias', 'productor', 'productores', 'proveedor',
+  'proveedores', 'csv', 'exportar', 'horneado', 'horneados', 'reposteria',
+  'bebida', 'bebidas', 'cafe', 'cafes', 'cafeteria',
+])
+
+const FRASES_DOMINIO_INVENTARIO = [
+  /\bbs\.?\b/,
+  /\b(bajo\s+(stock|minimo)|stock\s+bajo)\b/,
+  /\b(cuanto|cuantos|cuantas|que)\s+(me\s+|nos\s+)?quedan?\b/,
+  /\bvalor(\s+total)?\s+(del?\s+)?(inventario|stock|almacen)\b/,
+  /\b(entradas?|salidas?)\s+(de\s+)?(stock|inventario|producto|productos|almacen)\b/,
+  /\bregistrar\s+(una\s+)?(entrada|salida)\b/,
+  /\bmarcas?\s+(hay|tienen|manejan|venden|disponibles|del?\s+inventario|del?\s+catalogo)\b/,
+]
+
+const PATRONES_FUERA_DE_DOMINIO = [
+  /\b(python|javascript|typescript|java|c\+\+|csharp|php|ruby|golang|rust|html|css|sql|mysql|postgres|mongodb|react|angular|vue|node|express|docker|kubernetes|linux|ubuntu|windows|bash|terminal|git|github|algoritmo|compilador|programacion|programar|codigo|script|bucle|regex|base de datos)\b/,
+  /\b(capital de|presidente|elecciones|politica|partido politico|futbol|mundial|champions|deporte|pelicula|peliculas|netflix|cancion|canciones|musica|poema|poesia|cuento|novela|chiste|chistes|broma|adivinanza|horoscopo|zodiaco|clima|pronostico del tiempo|lluvia|temperatura|planeta|planetas|universo|galaxia|dinosaurio|guerra mundial|historia\s+del?|biografia|quien fue|quien invento|quien descubrio|quien escribio|traduce|traduceme|traduccion|en ingles|en frances|en aleman|en portugues)\b/,
+  /\b(ecuacion|ecuaciones|derivada|integral|raiz cuadrada|teorema|pitagoras|algebra|geometria|trigonometria|fisica cuantica|quimica|fotosintesis|biologia|anatomia|medicina|enfermedad|sintomas|dolor de cabeza)\b/,
+  /\b(receta|recetas|ingredientes para hacer|como preparar|como cocinar|como se hace|como se prepara|paso a paso para hacer)\b/,
+  /\b(bitcoin|criptomoneda|dolar|dolares|euro|euros|iphone|samsung|automovil|auto|autos|carro|carros|moto|motos|vuelo|vuelos|hotel|hoteles)\b/,
+]
+
+const PATRON_SEGUIMIENTO_CORTO =
+  /^(y\s+)?(del?|los|las|el|la|ese|esa|esos|esas|este|esta|estos|estas|primero|segundo|tercero|ultimo|anterior|siguiente|otro|otros|todos|todas|cual|cuales|cuanto|cuantos|cuantas|mas detalle|mas detalles|detalla|amplia)\b/
+
+function normalizarTexto(texto) {
+  return String(texto ?? '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function extraerTokens(texto) {
+  return normalizarTexto(texto)
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+}
+
+function raizSimple(token) {
+  if (token.length > 4 && token.endsWith('es')) return token.slice(0, -2)
+  if (token.length > 3 && token.endsWith('s')) return token.slice(0, -1)
+  return token
+}
+
+function construirVocabularioProductos(productos) {
+  const tokens = new Set()
+  const raices = new Set()
+
+  for (const p of productos) {
+    const campos = [p.nombre, p.categoria, p.marca]
+    for (const campo of campos) {
+      for (const token of extraerTokens(campo)) {
+        if (token.length < 3 || /^\d+$/.test(token) || STOPWORDS_ES.has(token)) continue
+        tokens.add(token)
+        raices.add(raizSimple(token))
+      }
+    }
+  }
+
+  return { tokens, raices }
+}
+
+function esRespuestaFueraDeDominio(texto) {
+  return normalizarTexto(texto).includes('solo puedo ayudarte con consultas sobre el inventario')
+}
+
+function esConsultaSobreInventario(mensaje, productos, historial = []) {
+  const texto = normalizarTexto(mensaje)
+  if (!texto) return false
+
+  if (PATRONES_FUERA_DE_DOMINIO.some((patron) => patron.test(texto))) {
+    return false
+  }
+
+  if (FRASES_DOMINIO_INVENTARIO.some((patron) => patron.test(texto))) {
+    return true
+  }
+
+  const tokensMensaje = extraerTokens(texto)
+  const vocabularioProductos = construirVocabularioProductos(productos)
+
+  for (const token of tokensMensaje) {
+    if (PALABRAS_DOMINIO_INVENTARIO.has(token)) return true
+    if (vocabularioProductos.tokens.has(token)) return true
+    if (token.length >= 4 && vocabularioProductos.raices.has(raizSimple(token))) return true
+  }
+
+  const ultimoAsistente = [...historial].reverse().find((item) => item.role === 'assistant')
+  const tieneContextoValido =
+    Boolean(ultimoAsistente) && !esRespuestaFueraDeDominio(ultimoAsistente.content)
+
+  if (tieneContextoValido && tokensMensaje.length <= 6 && PATRON_SEGUIMIENTO_CORTO.test(texto)) {
+    return true
+  }
+
+  return false
+}
+
+function filtrarHistorialValido(historial) {
+  const resultado = []
+  for (let i = 0; i < historial.length; i += 1) {
+    const actual = historial[i]
+    const siguiente = historial[i + 1]
+    if (actual.role === 'user' && siguiente?.role === 'assistant' && esRespuestaFueraDeDominio(siguiente.content)) {
+      i += 1
+      continue
+    }
+    if (actual.role === 'assistant' && esRespuestaFueraDeDominio(actual.content)) {
+      continue
+    }
+    resultado.push(actual)
+  }
+  return resultado
+}
+
+function buscarProductosMencionados(mensaje, productos) {
+  const texto = normalizarTexto(mensaje)
+  if (!texto || productos.length === 0) return []
+
+  const tokensMensaje = new Set(
+    extraerTokens(texto).filter(
+      (token) =>
+        token.length >= 3 &&
+        !/^\d+$/.test(token) &&
+        !STOPWORDS_ES.has(token) &&
+        !PALABRAS_DOMINIO_INVENTARIO.has(token),
+    ),
+  )
+  const raicesMensaje = new Set([...tokensMensaje].map(raizSimple))
+
+  const puntuados = []
+  for (const p of productos) {
+    const nombreNorm = normalizarTexto(p.nombre)
+    if (!nombreNorm) continue
+
+    if (texto.includes(nombreNorm)) {
+      puntuados.push({ producto: p, score: 100 })
+      continue
+    }
+
+    const tokensNombre = extraerTokens(nombreNorm).filter(
+      (token) => token.length >= 3 && !/^\d+$/.test(token) && !STOPWORDS_ES.has(token),
+    )
+
+    let coincidencias = 0
+    for (const token of tokensNombre) {
+      if (tokensMensaje.has(token) || (token.length >= 4 && raicesMensaje.has(raizSimple(token)))) {
+        coincidencias += 1
+      }
+    }
+
+    if (coincidencias > 0) {
+      puntuados.push({ producto: p, score: coincidencias })
+    }
+  }
+
+  if (puntuados.length === 0) return []
+
+  puntuados.sort((a, b) => b.score - a.score)
+  const mejorScore = puntuados[0].score
+  const umbral = mejorScore >= 100 ? 100 : Math.max(1, mejorScore - 1)
+
+  return puntuados
+    .filter((item) => item.score >= umbral)
+    .slice(0, 4)
+    .map((item) => item.producto)
+}
+
 const SYSTEM_ASISTENTE =
-  'Eres el asistente de inventario de Aroma Camba (café y horneados de Santa Cruz, Bolivia). ' +
-  'Responde siempre en español claro, directo y amable usando únicamente los datos actuales del inventario adjunto (actualizados en tiempo real). ' +
-  'Sé breve (2 a 4 líneas o viñetas cortas) y cita precios en Bs. y cantidades exactas. ' +
-  'Si te preguntan algo que no está en el inventario, acláralo brevemente.'
+  'Eres exclusivamente el asistente de inventario de Aroma Camba (café y horneados de Santa Cruz, Bolivia). ' +
+  'Regla estricta: SOLO puedes responder preguntas sobre el inventario de Aroma Camba usando únicamente los datos actuales del inventario adjunto (productos, categorías, marcas, precios en Bs., stock, stock mínimo, stock objetivo, agotados y reposición). ' +
+  `Si la pregunta no trata sobre el inventario de Aroma Camba o pide código, recetas, matemáticas externas, cultura general, chistes u otros temas ajenos al proyecto, responde ÚNICAMENTE con esta frase exacta y nada más: "${MENSAJE_FUERA_DE_DOMINIO}" ` +
+  'Para consultas válidas del inventario, copia las cifras exactas (stock actual, precios en Bs., mínimos y objetivos) tal como figuran en el inventario adjunto, sin sumar ni inventar números. Responde en español claro, directo y breve (2 a 4 líneas o viñetas cortas).'
 
 function enviarEventoSSE(res, evento) {
   res.write(`data: ${JSON.stringify(evento)}\n\n`)
@@ -327,26 +539,55 @@ app.post('/api/chat-asistente', async (req, res) => {
     .map(normalizarProductoContexto)
     .filter(Boolean)
   const historial = sanitizarHistorial(req.body?.historial)
-  const contextoInventario = construirContextoCompacto(productos)
+
+  if (!esConsultaSobreInventario(mensaje, productos, historial)) {
+    if (quiereStream) {
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+      res.setHeader('Cache-Control', 'no-cache, no-transform')
+      res.setHeader('Connection', 'keep-alive')
+      res.setHeader('X-Accel-Buffering', 'no')
+      res.flushHeaders?.()
+      enviarEventoSSE(res, { delta: MENSAJE_FUERA_DE_DOMINIO, modelo: OLLAMA_MODEL })
+      enviarEventoSSE(res, {
+        done: true,
+        modelo: OLLAMA_MODEL,
+        motor: 'filtro-dominio',
+        vacio: false,
+      })
+      res.end()
+      return
+    }
+
+    res.json({
+      respuesta: MENSAJE_FUERA_DE_DOMINIO,
+      modelo: OLLAMA_MODEL,
+      motor: 'filtro-dominio',
+    })
+    return
+  }
+
+  const historialValido = filtrarHistorialValido(historial)
+  const productosDestacados = buscarProductosMencionados(mensaje, productos)
+  const contextoInventario = construirContextoCompacto(productos, productosDestacados)
 
   const payload = {
     model: OLLAMA_MODEL,
     stream: quiereStream,
     keep_alive: OLLAMA_KEEP_ALIVE,
     options: {
-      temperature: 0.15,
+      temperature: 0,
       top_p: 0.9,
-      repeat_penalty: 1.08,
-      num_ctx: 1024,
+      repeat_penalty: 1.05,
+      num_ctx: 2048,
       num_thread: OLLAMA_THREADS,
-      num_predict: 130,
+      num_predict: 160,
     },
     messages: [
       {
         role: 'system',
         content: `${SYSTEM_ASISTENTE}\n\n${contextoInventario}`,
       },
-      ...historial,
+      ...historialValido,
       { role: 'user', content: mensaje },
     ],
   }
